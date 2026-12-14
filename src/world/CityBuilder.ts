@@ -3,6 +3,8 @@ import {
   CheckpointDef,
   GraphicsQuality,
   LevelConfig,
+  ParkedHazardDef,
+  PedestrianLightDef,
   QuizOrbDef,
   RailwayCrossingDef,
   SignType,
@@ -14,7 +16,7 @@ import { BoxCollider, CircleCollider } from '../physics/CollisionSystem';
 import { disposeObjectTree } from '../engine/RendererManager';
 import { ResourceCache } from '../engine/ResourceCache';
 import { CityPropAssets } from '../engine/AssetManager';
-import { createSignBoardOnly } from './SignFactory';
+import { createSignBoardOnly, setSignNightReflection } from './SignFactory';
 
 export type LightPhase = 'green' | 'yellow' | 'red';
 export type OfficerGesture = 'go_straight' | 'stop_all' | 'stop_facing';
@@ -70,19 +72,54 @@ export interface RailwayCrossingRuntime {
   barrierCollider: BoxCollider;
 }
 
+export interface PedestrianLightRuntime {
+  def: PedestrianLightDef;
+  phase: 'red' | 'green';
+  remainingSec: number;
+  redMat: THREE.MeshStandardMaterial;
+  greenMat: THREE.MeshStandardMaterial;
+  countdownCtx: CanvasRenderingContext2D;
+  countdownTex: THREE.CanvasTexture;
+  lastDisplayedSec: number;
+  lastDisplayedPhase: 'red' | 'green' | '';
+}
+
 export interface BuiltCity {
   root: THREE.Group;
   trafficLights: TrafficLightRuntime[];
+  pedestrianLights: PedestrianLightRuntime[];
   trafficOfficers: TrafficOfficerRuntime[];
   railwayCrossings: RailwayCrossingRuntime[];
   checkpoints: CheckpointRuntime[];
   quizOrbs: QuizOrbRuntime[];
   crosswalkStopLines: Map<string, THREE.MeshStandardMaterial>;
+  enterCarRing: THREE.Mesh | null;
   finishRing: THREE.Mesh;
   finishBeam: THREE.Mesh;
+  cullableProps: THREE.Object3D[];
   colliders: BoxCollider[];
   circleColliders: CircleCollider[];
   dispose(): void;
+}
+
+/**
+ * 160m Distance Culling for individual sign boards, parked hazards, officers, and distant dynamic meshes.
+ * Zero heap allocations — safe to call at 60 FPS!
+ */
+export function updateCityDistanceCulling(
+  city: BuiltCity,
+  px: number,
+  pz: number,
+  maxDist = 160
+): void {
+  const maxSq = maxDist * maxDist;
+  const list = city.cullableProps;
+  for (let i = 0; i < list.length; i++) {
+    const obj = list[i];
+    const dx = obj.position.x - px;
+    const dz = obj.position.z - pz;
+    obj.visible = dx * dx + dz * dz <= maxSq;
+  }
 }
 
 const SIDEWALK_Y = 0.15;
@@ -278,6 +315,279 @@ export function updateTrafficLights(lights: TrafficLightRuntime[], elapsedSec: n
       tl.countdownTex.needsUpdate = true;
     }
   }
+}
+
+/**
+ * Renders crisp Red Standing Man / Green Walking Man pedestrian traffic light icon texture.
+ */
+function getPedLightIconTexture(kind: 'red' | 'green'): THREE.CanvasTexture {
+  return ResourceCache.getTexture(`ped-light-icon-${kind}`, () => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(0, 0, 128, 128);
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(64, 64, 56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const col = kind === 'red' ? '#ef4444' : '#22c55e';
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+    ctx.lineCap = 'round';
+
+    // Head
+    ctx.beginPath();
+    ctx.arc(64, 30, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (kind === 'red') {
+      // Standing pedestrian figure
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(64, 44);
+      ctx.lineTo(64, 78);
+      ctx.stroke();
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(46, 52);
+      ctx.lineTo(64, 48);
+      ctx.lineTo(82, 52);
+      ctx.moveTo(46, 52);
+      ctx.lineTo(46, 74);
+      ctx.moveTo(82, 52);
+      ctx.lineTo(82, 74);
+      ctx.moveTo(57, 78);
+      ctx.lineTo(56, 106);
+      ctx.moveTo(71, 78);
+      ctx.lineTo(72, 106);
+      ctx.stroke();
+    } else {
+      // Walking pedestrian figure
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(64, 44);
+      ctx.lineTo(60, 74);
+      ctx.stroke();
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(44, 62);
+      ctx.lineTo(62, 50);
+      ctx.lineTo(82, 60);
+      ctx.moveTo(60, 74);
+      ctx.lineTo(44, 104);
+      ctx.moveTo(60, 74);
+      ctx.lineTo(80, 102);
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }) as THREE.CanvasTexture;
+}
+
+function createPedestrianLightPost(def: PedestrianLightDef): {
+  group: THREE.Group;
+  runtime: PedestrianLightRuntime;
+} {
+  const group = new THREE.Group();
+  group.position.set(def.x, SIDEWALK_Y, def.z);
+  group.rotation.y = def.rotY;
+
+  const poleMat = ResourceCache.getMaterial('ped-tl-pole', () =>
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 })
+  );
+  const housingMat = ResourceCache.getMaterial('ped-tl-box', () =>
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.3 })
+  );
+
+  const pole = new THREE.Mesh(
+    ResourceCache.getGeometry('ped-tl-pole-geo', () => new THREE.CylinderGeometry(0.065, 0.085, 3.0, 8)),
+    poleMat
+  );
+  pole.position.y = 1.5;
+  group.add(pole);
+
+  const housing = new THREE.Mesh(
+    ResourceCache.getGeometry('ped-tl-housing', () => new THREE.BoxGeometry(0.46, 0.94, 0.28)),
+    housingMat
+  );
+  housing.position.set(0, 2.55, 0);
+  group.add(housing);
+
+  const redTex = getPedLightIconTexture('red');
+  const greenTex = getPedLightIconTexture('green');
+  const redMat = new THREE.MeshStandardMaterial({
+    map: redTex,
+    emissive: 0xef4444,
+    emissiveMap: redTex,
+    emissiveIntensity: 1.8,
+    roughness: 0.22,
+    side: THREE.DoubleSide,
+  });
+  const greenMat = new THREE.MeshStandardMaterial({
+    map: greenTex,
+    emissive: 0x22c55e,
+    emissiveMap: greenTex,
+    emissiveIntensity: 0.08,
+    roughness: 0.22,
+    side: THREE.DoubleSide,
+  });
+
+  const lensGeo = ResourceCache.getGeometry('ped-tl-lens', () => new THREE.PlaneGeometry(0.36, 0.36));
+  for (const dir of [1, -1]) {
+    const rFace = new THREE.Mesh(lensGeo, redMat);
+    rFace.position.set(0, 2.75, dir * 0.148);
+    if (dir < 0) rFace.rotation.y = Math.PI;
+    group.add(rFace);
+
+    const gFace = new THREE.Mesh(lensGeo, greenMat);
+    gFace.position.set(0, 2.34, dir * 0.148);
+    if (dir < 0) gFace.rotation.y = Math.PI;
+    group.add(gFace);
+  }
+
+  // Countdown box on top of pedestrian signal
+  const cdCanvas = document.createElement('canvas');
+  cdCanvas.width = 64;
+  cdCanvas.height = 64;
+  const cdCtx = cdCanvas.getContext('2d')!;
+  const cdTex = new THREE.CanvasTexture(cdCanvas);
+  cdTex.colorSpace = THREE.SRGBColorSpace;
+
+  const cdBox = new THREE.Mesh(
+    ResourceCache.getGeometry('ped-tl-cdbox', () => new THREE.BoxGeometry(0.42, 0.42, 0.24)),
+    housingMat
+  );
+  cdBox.position.set(0, 3.24, 0);
+  group.add(cdBox);
+
+  const cdPlaneGeo = ResourceCache.getGeometry('ped-tl-cdface', () => new THREE.PlaneGeometry(0.34, 0.34));
+  const cdMat = new THREE.MeshBasicMaterial({ map: cdTex, side: THREE.DoubleSide });
+  for (const dir of [1, -1]) {
+    const face = new THREE.Mesh(cdPlaneGeo, cdMat);
+    face.position.set(0, 3.24, dir * 0.128);
+    if (dir < 0) face.rotation.y = Math.PI;
+    group.add(face);
+  }
+
+  return {
+    group,
+    runtime: {
+      def,
+      phase: 'red',
+      remainingSec: def.redDur,
+      redMat,
+      greenMat,
+      countdownCtx: cdCtx,
+      countdownTex: cdTex,
+      lastDisplayedSec: -1,
+      lastDisplayedPhase: '',
+    },
+  };
+}
+
+export function updatePedestrianLights(lights: PedestrianLightRuntime[], elapsedSec: number): void {
+  for (let i = 0; i < lights.length; i++) {
+    const pl = lights[i];
+    const total = pl.def.redDur + pl.def.greenDur;
+    const t = (((elapsedSec + pl.def.cycleOffset) % total) + total) % total;
+
+    if (t < pl.def.redDur) {
+      pl.phase = 'red';
+      pl.remainingSec = pl.def.redDur - t;
+    } else {
+      pl.phase = 'green';
+      pl.remainingSec = total - t;
+    }
+
+    pl.redMat.emissiveIntensity = pl.phase === 'red' ? 2.4 : 0.06;
+    pl.greenMat.emissiveIntensity = pl.phase === 'green' ? 2.4 : 0.06;
+
+    const secInt = Math.max(1, Math.ceil(pl.remainingSec));
+    if (secInt !== pl.lastDisplayedSec || pl.phase !== pl.lastDisplayedPhase) {
+      pl.lastDisplayedSec = secInt;
+      pl.lastDisplayedPhase = pl.phase;
+      const ctx = pl.countdownCtx;
+      ctx.fillStyle = '#090d14';
+      ctx.fillRect(0, 0, 64, 64);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(2, 2, 60, 60);
+      ctx.fillStyle = pl.phase === 'red' ? '#ef4444' : '#22c55e';
+      ctx.font = '700 38px "Plus Jakarta Sans", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(secInt), 32, 34);
+      pl.countdownTex.needsUpdate = true;
+    }
+  }
+}
+
+function createParkedHazardMesh(def: ParkedHazardDef): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(def.x, 0, def.z);
+  g.rotation.y = def.rotY;
+
+  const isBus = def.kind === 'bus';
+  const w = isBus ? 2.35 : 1.86;
+  const h = isBus ? 2.75 : 1.42;
+  const l = isBus ? 7.8 : 4.4;
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: def.colorHex, roughness: 0.34, metalness: 0.32 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.82 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.86, metalness: 0.04 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.8 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.72, l), bodyMat);
+  body.position.y = 0.4 + h * 0.36;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  if (isBus) {
+    const winBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, h * 0.32, l * 0.86), glassMat);
+    winBand.position.y = 0.4 + h * 0.56;
+    g.add(winBand);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, 0.14, l + 0.02), stripeMat);
+    stripe.position.y = 0.4 + h * 0.32;
+    g.add(stripe);
+  } else {
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, h * 0.46, l * 0.54), glassMat);
+    cabin.position.set(0, 0.4 + h * 0.68, 0.15);
+    cabin.castShadow = true;
+    g.add(cabin);
+  }
+
+  const wheelGeo = ResourceCache.getGeometry('parked-wheel', () => {
+    const wg = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12);
+    wg.rotateZ(Math.PI / 2);
+    return wg;
+  });
+  const rimGeo = ResourceCache.getGeometry('parked-rim', () => {
+    const rg = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10);
+    rg.rotateZ(Math.PI / 2);
+    return rg;
+  });
+  const wzs = isBus ? [-2.4, 2.4] : [-1.35, 1.35];
+  for (const wx of [-w * 0.48, w * 0.48]) {
+    for (const wz of wzs) {
+      const tire = new THREE.Mesh(wheelGeo, tireMat);
+      tire.position.set(wx, 0.36, wz);
+      g.add(tire);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.set(wx, 0.36, wz);
+      g.add(rim);
+    }
+  }
+  return g;
 }
 
 function createTrafficOfficer(def: TrafficOfficerDef): TrafficOfficerRuntime {
@@ -616,14 +926,17 @@ export function buildCityForLevel(
   const colliders: BoxCollider[] = [];
   const circleColliders: CircleCollider[] = [];
   const trafficLights: TrafficLightRuntime[] = [];
+  const pedestrianLights: PedestrianLightRuntime[] = [];
   const trafficOfficers: TrafficOfficerRuntime[] = [];
   const railwayCrossings: RailwayCrossingRuntime[] = [];
   const checkpoints: CheckpointRuntime[] = [];
   const quizOrbs: QuizOrbRuntime[] = [];
+  const cullableProps: THREE.Object3D[] = [];
   const crosswalkStopLines = new Map<string, THREE.MeshStandardMaterial>();
   const dummy = new THREE.Object3D();
 
   const isNight = weather === 'night' || (level.isNight && weather === 'sunny');
+  setSignNightReflection(isNight);
   const isRain = weather === 'rain' || Boolean(level.isRain);
   const isSnow = weather === 'snow' || Boolean(level.isSnow);
   const castEnvShadows = quality === 'high';
@@ -1080,6 +1393,109 @@ export function buildCityForLevel(
     circleColliders.push({ cx: tl.poleX, cz: tl.poleZ, radius: 0.3, tag: 'pole' });
   }
 
+  // Dedicated 3D Pedestrian Traffic Lights (Red Standing Man / Green Walking Man + Countdown)
+  if (level.pedestrianLights) {
+    for (const plDef of level.pedestrianLights) {
+      const { group, runtime } = createPedestrianLightPost(plDef);
+      root.add(group);
+      pedestrianLights.push(runtime);
+      circleColliders.push({ cx: plDef.x, cz: plDef.z, radius: 0.24, tag: 'pole' });
+    }
+  }
+
+  // Sidewalk Safety Railings (InstancedMesh guardrails preventing jaywalking)
+  if (level.railings && level.railings.length > 0) {
+    const railMat = ResourceCache.getMaterial('safety-rail-mat', () =>
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.38, metalness: 0.68 })
+    );
+    const railAccentMat = ResourceCache.getMaterial('safety-rail-cap', () =>
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4, metalness: 0.2 })
+    );
+    const railSegs: Array<{ x: number; z: number; len: number; rotY: number }> = [];
+    const postPts: Array<{ x: number; z: number }> = [];
+
+    for (const r of level.railings) {
+      const dx = r.x2 - r.x1;
+      const dz = r.z2 - r.z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.5) continue;
+      const rotY = Math.atan2(dx, dz);
+      const midX = (r.x1 + r.x2) / 2;
+      const midZ = (r.z1 + r.z2) / 2;
+      railSegs.push({ x: midX, z: midZ, len, rotY });
+
+      const count = Math.max(2, Math.round(len / 2.2) + 1);
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        postPts.push({ x: r.x1 + dx * t, z: r.z1 + dz * t });
+      }
+
+      // Solid collider matching the railing span
+      const minX = Math.min(r.x1, r.x2) - 0.16;
+      const maxX = Math.max(r.x1, r.x2) + 0.16;
+      const minZ = Math.min(r.z1, r.z2) - 0.16;
+      const maxZ = Math.max(r.z1, r.z2) + 0.16;
+      colliders.push({ minX, maxX, minZ, maxZ, tag: 'barrier', active: true });
+    }
+
+    const barGeo = ResourceCache.getGeometry('rail-bar-unit', () => new THREE.BoxGeometry(0.08, 0.08, 1));
+    const topBars = new THREE.InstancedMesh(barGeo, railMat, railSegs.length);
+    const midBars = new THREE.InstancedMesh(barGeo, railMat, railSegs.length);
+    railSegs.forEach((s, i) => {
+      dummy.position.set(s.x, SIDEWALK_Y + 0.92, s.z);
+      dummy.rotation.set(0, s.rotY, 0);
+      dummy.scale.set(1, 1, s.len);
+      dummy.updateMatrix();
+      topBars.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(s.x, SIDEWALK_Y + 0.52, s.z);
+      dummy.updateMatrix();
+      midBars.setMatrixAt(i, dummy.matrix);
+    });
+    topBars.instanceMatrix.needsUpdate = true;
+    midBars.instanceMatrix.needsUpdate = true;
+    root.add(topBars, midBars);
+
+    const postGeo = ResourceCache.getGeometry('rail-post-geo', () => new THREE.BoxGeometry(0.09, 0.96, 0.09));
+    const capGeo = ResourceCache.getGeometry('rail-cap-geo', () => new THREE.BoxGeometry(0.11, 0.08, 0.11));
+    const postInst = new THREE.InstancedMesh(postGeo, railMat, postPts.length);
+    const capInst = new THREE.InstancedMesh(capGeo, railAccentMat, postPts.length);
+    postPts.forEach((p, i) => {
+      dummy.position.set(p.x, SIDEWALK_Y + 0.48, p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      postInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.x, SIDEWALK_Y + 0.98, p.z);
+      dummy.updateMatrix();
+      capInst.setMatrixAt(i, dummy.matrix);
+    });
+    postInst.instanceMatrix.needsUpdate = true;
+    capInst.instanceMatrix.needsUpdate = true;
+    root.add(postInst, capInst);
+  }
+
+  // Parked Hazard Buses & Cars (Level 5 School Zone blind-spot training)
+  if (level.parkedHazards) {
+    for (const ph of level.parkedHazards) {
+      const phMesh = createParkedHazardMesh(ph);
+      root.add(phMesh);
+      cullableProps.push(phMesh);
+      const alongZ = Math.abs(Math.cos(ph.rotY)) > 0.5;
+      const hw = ph.kind === 'bus' ? (alongZ ? 1.2 : 3.95) : (alongZ ? 0.96 : 2.25);
+      const hd = ph.kind === 'bus' ? (alongZ ? 3.95 : 1.2) : (alongZ ? 2.25 : 0.96);
+      colliders.push({
+        minX: ph.x - hw,
+        maxX: ph.x + hw,
+        minZ: ph.z - hd,
+        maxZ: ph.z + hd,
+        tag: 'barrier',
+        active: true,
+      });
+    }
+  }
+
   for (const st of level.stopZones) {
     whiteMarkings.push({ x: st.x, y: MARKING_Y + 0.008, z: st.z, w: 4.6, len: st.kind === 'stop' ? 0.62 : 0.38, rotY: 0 });
   }
@@ -1160,7 +1576,9 @@ export function buildCityForLevel(
       backInst.setMatrixAt(i, dummy.matrix);
 
       // Official Uzbekistan SVG face mesh (shares cached geometry & material per SignType)
-      root.add(createSignBoardOnly(sp.type, sp.x, sp.y, sp.z, sp.rotY));
+      const board = createSignBoardOnly(sp.type, sp.x, sp.y, sp.z, sp.rotY);
+      root.add(board);
+      cullableProps.push(board);
     });
 
     poleInst.instanceMatrix.needsUpdate = true;
@@ -1357,6 +1775,111 @@ export function buildCityForLevel(
     backInst.instanceMatrix.needsUpdate = true;
     postInst.instanceMatrix.needsUpdate = true;
     root.add(roofInst, backInst, postInst);
+  }
+
+  // Sidewalk Trash Bins & Colorful Flowerbeds via InstancedMesh (grounded on y = 0.15)
+  const trashBinPositions: Array<{ x: number; z: number }> = [];
+  const flowerbedPositions: Array<{ x: number; z: number; rotY: number }> = [];
+  for (let i = 0; i < benchPositions.length; i++) {
+    const b = benchPositions[i];
+    const tx = b.x + Math.cos(b.rotY) * 1.35;
+    const tz = b.z - Math.sin(b.rotY) * 1.35;
+    if (!isPointNearRoad(tx, tz, 1.35)) {
+      trashBinPositions.push({ x: tx, z: tz });
+      circleColliders.push({ cx: tx, cz: tz, radius: 0.25, tag: 'pole' });
+    }
+    if (i % 2 === 0) {
+      const fx = b.x - Math.cos(b.rotY) * 1.9;
+      const fz = b.z + Math.sin(b.rotY) * 1.9;
+      if (!isPointNearRoad(fx, fz, 1.4)) {
+        flowerbedPositions.push({ x: fx, z: fz, rotY: b.rotY });
+      }
+    }
+  }
+
+  if (trashBinPositions.length > 0) {
+    const binMat = ResourceCache.getMaterial('trash-bin-mat', () =>
+      new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.45, metalness: 0.55 })
+    );
+    const binRimMat = ResourceCache.getMaterial('trash-rim-mat', () =>
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.75 })
+    );
+    const binInst = new THREE.InstancedMesh(
+      ResourceCache.getGeometry('trash-bin-geo', () => new THREE.CylinderGeometry(0.22, 0.18, 0.72, 10)),
+      binMat,
+      trashBinPositions.length
+    );
+    const rimInst = new THREE.InstancedMesh(
+      ResourceCache.getGeometry('trash-rim-geo', () => new THREE.TorusGeometry(0.22, 0.03, 6, 12)),
+      binRimMat,
+      trashBinPositions.length
+    );
+    trashBinPositions.forEach((tb, i) => {
+      dummy.position.set(tb.x, SIDEWALK_Y + 0.36, tb.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      binInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tb.x, SIDEWALK_Y + 0.72, tb.z);
+      dummy.rotation.set(Math.PI / 2, 0, 0);
+      dummy.updateMatrix();
+      rimInst.setMatrixAt(i, dummy.matrix);
+    });
+    binInst.instanceMatrix.needsUpdate = true;
+    rimInst.instanceMatrix.needsUpdate = true;
+    root.add(binInst, rimInst);
+  }
+
+  if (flowerbedPositions.length > 0) {
+    const planterMat = ResourceCache.getMaterial('planter-stone', () =>
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78 })
+    );
+    const foliageMat = ResourceCache.getMaterial('planter-leaf', () =>
+      new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.85 })
+    );
+    const bloomMat = ResourceCache.getMaterial('planter-bloom', () =>
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 })
+    );
+    const planterInst = new THREE.InstancedMesh(
+      ResourceCache.getGeometry('planter-box', () => new THREE.BoxGeometry(1.4, 0.34, 0.72)),
+      planterMat,
+      flowerbedPositions.length
+    );
+    const leafInst = new THREE.InstancedMesh(
+      ResourceCache.getGeometry('planter-bush', () => new THREE.BoxGeometry(1.22, 0.24, 0.56)),
+      foliageMat,
+      flowerbedPositions.length
+    );
+    const bloomInst = new THREE.InstancedMesh(
+      ResourceCache.getGeometry('planter-flowers', () => new THREE.BoxGeometry(1.05, 0.14, 0.4)),
+      bloomMat,
+      flowerbedPositions.length
+    );
+    const bloomPalette = [0xef4444, 0xfacc15, 0x38bdf8, 0xf97316, 0xec4899];
+    const tmpBloomCol = new THREE.Color();
+    flowerbedPositions.forEach((fb, i) => {
+      dummy.position.set(fb.x, SIDEWALK_Y + 0.17, fb.z);
+      dummy.rotation.set(0, fb.rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      planterInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(fb.x, SIDEWALK_Y + 0.42, fb.z);
+      dummy.updateMatrix();
+      leafInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(fb.x, SIDEWALK_Y + 0.54, fb.z);
+      dummy.updateMatrix();
+      bloomInst.setMatrixAt(i, dummy.matrix);
+      tmpBloomCol.setHex(bloomPalette[i % bloomPalette.length]);
+      bloomInst.setColorAt(i, tmpBloomCol);
+    });
+    planterInst.instanceMatrix.needsUpdate = true;
+    leafInst.instanceMatrix.needsUpdate = true;
+    bloomInst.instanceMatrix.needsUpdate = true;
+    if (bloomInst.instanceColor) bloomInst.instanceColor.needsUpdate = true;
+    root.add(planterInst, leafInst, bloomInst);
   }
 
   // Limit night point lights to max 4 for smooth 60 FPS on integrated GPUs
@@ -1628,22 +2151,49 @@ export function buildCityForLevel(
   finishGroup.add(finishBeam);
   root.add(finishGroup);
 
+  // Hybrid Mode Enter-Car Beacon Ring (glowing cyan ring around parked player car)
+  let enterCarRing: THREE.Mesh | null = null;
+  if (level.enterCarZone) {
+    enterCarRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.2, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 1.8,
+        roughness: 0.25,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    enterCarRing.rotation.x = -Math.PI / 2;
+    enterCarRing.position.set(level.enterCarZone.x, 0.05, level.enterCarZone.z);
+    root.add(enterCarRing);
+  }
+
   return {
     root,
     trafficLights,
+    pedestrianLights,
     trafficOfficers,
     railwayCrossings,
     checkpoints,
     quizOrbs,
     crosswalkStopLines,
+    enterCarRing,
     finishRing,
     finishBeam,
+    cullableProps,
     colliders,
     circleColliders,
     dispose() {
       disposeObjectTree(root, false);
       for (const tl of trafficLights) {
         tl.countdownTex.dispose();
+      }
+      for (const pl of pedestrianLights) {
+        pl.countdownTex.dispose();
       }
     },
   };

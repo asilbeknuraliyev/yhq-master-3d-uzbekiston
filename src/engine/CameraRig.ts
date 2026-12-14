@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { CameraMode, ScreenState } from '../types';
+import { CameraMode, PedCameraMode, ScreenState } from '../types';
 import { PlayerVehicle } from '../world/PlayerVehicle';
+import { PlayerPedestrian } from '../world/PlayerPedestrian';
 
 /**
  * Zero-allocation spring-damped multi-mode Camera Rig.
@@ -11,6 +12,8 @@ export class CameraRig {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly rearCamera: THREE.PerspectiveCamera;
   public mode: CameraMode = 'third';
+  public pedMode: PedCameraMode = 'third';
+  public pedOrbitYaw = 0; // Stable camera heading for intuitive WASD pedestrian walking
 
   private camPosSmooth = new THREE.Vector3(2.5, 5, 12);
   private camLookSmooth = new THREE.Vector3(2.5, 1.5, -10);
@@ -70,6 +73,115 @@ export class CameraRig {
     else if (this.mode === 'hood') this.mode = 'top';
     else this.mode = 'third';
     return this.mode;
+  }
+
+  public cyclePedMode(): PedCameraMode {
+    this.pedMode = this.pedMode === 'third' ? 'first' : 'third';
+    return this.pedMode;
+  }
+
+  public resetToPedestrian(x: number, z: number, rotY = 0): void {
+    this.pedOrbitYaw = rotY;
+    const fwdX = -Math.sin(rotY);
+    const fwdZ = -Math.cos(rotY);
+    this.camPosSmooth.set(x - fwdX * 4.8, 2.7, z - fwdZ * 4.8);
+    this.camLookSmooth.set(x + fwdX * 8, 1.45, z + fwdZ * 8);
+    this.camQuatSmooth.set(0, 0, 0, 0);
+    this.shakeTimer = 0;
+    this.shakeIntensity = 0;
+  }
+
+  /**
+   * Smooth 3rd-person / 1st-person Pedestrian Camera with Look Left / Look Right (Q / E) glance!
+   */
+  public updatePedestrian(dt: number, screen: ScreenState, ped: PlayerPedestrian): void {
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+
+    const p = ped.root.position;
+
+    if (
+      screen === 'title' ||
+      screen === 'levels' ||
+      screen === 'encyclopedia' ||
+      screen === 'license' ||
+      screen === 'achievements' ||
+      screen === 'settings'
+    ) {
+      const r = 5.2;
+      this.camera.position.set(
+        p.x + Math.sin(this.showcaseAngle) * r,
+        2.3,
+        p.z + Math.cos(this.showcaseAngle) * r
+      );
+      this.camera.lookAt(p.x, 1.15, p.z);
+      return;
+    }
+
+    // Gently follow pedestrian heading when walking (never whips disorientingly)
+    if (ped.isMoving) {
+      let diff = ped.yaw - this.pedOrbitYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.pedOrbitYaw += diff * Math.min(1, dt * 1.45);
+    }
+
+    const viewYaw = this.pedOrbitYaw + ped.lookGlanceYaw * 0.72;
+    const fwdX = -Math.sin(viewYaw);
+    const fwdZ = -Math.cos(viewYaw);
+    const baseFwdX = -Math.sin(this.pedOrbitYaw);
+    const baseFwdZ = -Math.cos(this.pedOrbitYaw);
+
+    let targetFov = 60;
+    let lerpRate = 10;
+
+    if (this.pedMode === 'first') {
+      ped.setFirstPersonVisible(true);
+      const eyeY = p.y + 1.62 + (ped.isMoving ? Math.sin(performance.now() * 0.012) * 0.025 : 0);
+      this.desiredPos.set(p.x + fwdX * 0.1, eyeY, p.z + fwdZ * 0.1);
+      this.desiredLook.set(p.x + fwdX * 14, eyeY - 0.12, p.z + fwdZ * 14);
+      targetFov = 68;
+      lerpRate = 22;
+    } else {
+      ped.setFirstPersonVisible(false);
+      // 3rd-person over-shoulder follow camera; smoothly pans left/right when pressing Q/E!
+      const backDist = 4.6;
+      this.desiredPos.set(p.x - baseFwdX * backDist, p.y + 2.65, p.z - baseFwdZ * backDist);
+      this.desiredLook.set(p.x + fwdX * 10, p.y + 1.38, p.z + fwdZ * 10);
+      targetFov = ped.isRunning ? 64 : 60;
+      lerpRate = 9.5;
+    }
+
+    const posAlpha = 1 - Math.exp(-lerpRate * dt);
+    this.camPosSmooth.lerp(this.desiredPos, posAlpha);
+    this.camLookSmooth.lerp(this.desiredLook, posAlpha);
+
+    this.camFovSmooth += (targetFov - this.camFovSmooth) * (1 - Math.exp(-6 * dt));
+    if (Math.abs(this.camera.fov - this.camFovSmooth) > 0.05) {
+      this.camera.fov = this.camFovSmooth;
+      this.camera.updateProjectionMatrix();
+    }
+
+    let sx = 0;
+    let sy = 0;
+    if (this.shakeTimer > 0) {
+      const ratio = Math.min(1, this.shakeTimer / this.shakeDuration);
+      const s = this.shakeIntensity * ratio;
+      sx = (Math.random() - 0.5) * 2 * s;
+      sy = (Math.random() - 0.5) * 1.4 * s;
+    }
+
+    this.camera.position.set(this.camPosSmooth.x + sx, this.camPosSmooth.y + sy, this.camPosSmooth.z);
+    this.lookMat.lookAt(this.camera.position, this.camLookSmooth, this.upVec);
+    this.targetQuat.setFromRotationMatrix(this.lookMat);
+
+    if (this.camQuatSmooth.lengthSq() < 0.5) {
+      this.camQuatSmooth.copy(this.targetQuat);
+    } else {
+      this.camQuatSmooth.slerp(this.targetQuat, Math.min(1, posAlpha * 1.25));
+    }
+    this.camera.quaternion.copy(this.camQuatSmooth);
   }
 
   public update(dt: number, screen: ScreenState, player: PlayerVehicle | null): void {

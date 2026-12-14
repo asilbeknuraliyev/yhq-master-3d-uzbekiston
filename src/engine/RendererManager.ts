@@ -49,17 +49,25 @@ export function isRendererContextHealthy(renderer: THREE.WebGLRenderer): boolean
 
 export function getQualityDprCap(quality: GraphicsQuality): number {
   if (quality === 'low') return 1.0;
-  if (quality === 'high') return 1.5;
+  if (quality === 'high') return 1.25;
   return DEFAULT_MAX_DPR;
 }
 
 export function applyRendererQuality(
   renderer: THREE.WebGLRenderer,
-  quality: GraphicsQuality
+  quality: GraphicsQuality,
+  autoDowngradeTier = 0
 ): void {
-  const dprCap = getQualityDprCap(quality);
+  const baseCap = getQualityDprCap(quality);
+  const dprCap =
+    quality === 'auto' && autoDowngradeTier >= 2
+      ? 0.9
+      : quality === 'auto' && autoDowngradeTier >= 1
+      ? 1.0
+      : baseCap;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
-  renderer.shadowMap.enabled = quality !== 'low';
+  const disableShadows = quality === 'low' || (quality === 'auto' && autoDowngradeTier >= 2);
+  renderer.shadowMap.enabled = !disableShadows;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.needsUpdate = true;
 }

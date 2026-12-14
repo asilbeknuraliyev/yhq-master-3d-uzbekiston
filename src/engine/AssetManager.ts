@@ -441,6 +441,9 @@ function buildInstancedPropTemplate(
  */
 export class AssetManager {
   private dracoLoader: DRACOLoader | null = null;
+  private cachedCarsMap: THREE.Texture | null = null;
+  private loadedCarSlots = new Set<CarModelId>();
+  private loadingCarPromises = new Map<CarModelId, Promise<THREE.Group>>();
 
   constructor() {
     try {
@@ -526,6 +529,219 @@ export class AssetManager {
       group: buildProceduralCar(spec),
       source: 'procedural',
     };
+  }
+
+  /**
+   * Fast startup loader (< 2s): loads ONLY the user's currently selected car GLB + essential
+   * NPC/pedestrian/city props. Other garage cars use instant procedural meshes and upgrade to
+   * their .glb on demand via `ensureCarLoaded()`.
+   */
+  public async loadEssential(initialCar: CarModelId = 'sedan'): Promise<LoadedModels> {
+    const sources: Record<string, 'public-glb' | 'assets-glb' | 'procedural'> = {};
+
+    const [carsMap, roadsMap, commercialMap, suburbanMap] = await Promise.all([
+      loadPackColormap(PACK_COLORMAPS.cars, true),
+      loadPackColormap(PACK_COLORMAPS.roads),
+      loadPackColormap(PACK_COLORMAPS.commercial),
+      loadPackColormap(PACK_COLORMAPS.suburban),
+    ]);
+    this.cachedCarsMap = carsMap;
+
+    const initialSpec = CAR_MODELS.find((c) => c.id === initialCar) ?? CAR_MODELS[0];
+
+    const [
+      initialCarRes,
+      npcGltf,
+      ambulanceGltf,
+      firetruckGltf,
+      policeGltf,
+      pedGltf,
+      lampGltf,
+      tlGltf,
+      barrierGltf,
+      treeLGltf,
+      treeSGltf,
+      bldgAGltf,
+      bldgBGltf,
+      bldgCGltf,
+      bldgDGltf,
+    ] = await Promise.all([
+      this.loadVehicleSlot(initialSpec, carsMap),
+      this.tryLoadGltf('./models/npc_sedan.glb', PACK_COLORMAPS.cars),
+      this.tryLoadGltf('./models/ambulance.glb', PACK_COLORMAPS.cars),
+      this.tryLoadGltf('./models/firetruck.glb', PACK_COLORMAPS.cars),
+      this.tryLoadGltf('./models/police.glb', PACK_COLORMAPS.cars),
+      this.tryLoadGltf('./models/pedestrian.glb'),
+      this.tryLoadGltf('./models/streetlamp.glb', PACK_COLORMAPS.roads),
+      this.tryLoadGltf('./models/traffic_light.glb', PACK_COLORMAPS.roads),
+      this.tryLoadGltf('./models/road_barrier.glb', PACK_COLORMAPS.roads),
+      this.tryLoadGltf('./models/tree_large.glb', PACK_COLORMAPS.suburban),
+      this.tryLoadGltf('./models/tree_small.glb', PACK_COLORMAPS.suburban),
+      this.tryLoadGltf('./models/building_a.glb', PACK_COLORMAPS.commercial),
+      this.tryLoadGltf('./models/building_b.glb', PACK_COLORMAPS.commercial),
+      this.tryLoadGltf('./models/building_c.glb', PACK_COLORMAPS.commercial),
+      this.tryLoadGltf('./models/building_d.glb', PACK_COLORMAPS.commercial),
+    ]);
+
+    const vehicles = {} as Record<CarModelId, THREE.Group>;
+    for (const spec of CAR_MODELS) {
+      if (spec.id === initialSpec.id) {
+        vehicles[spec.id] = initialCarRes.group;
+        sources[spec.id] = initialCarRes.source;
+        this.loadedCarSlots.add(spec.id);
+      } else {
+        vehicles[spec.id] = buildProceduralCar(spec);
+        sources[spec.id] = 'procedural';
+      }
+    }
+
+    let npcSedan: THREE.Group;
+    if (npcGltf) {
+      npcSedan = normalizeVehicleModel(npcGltf.scene, 4.45, 1.86, true, carsMap, 0xeab308);
+      sources.npcSedan = 'public-glb';
+    } else {
+      npcSedan = buildProceduralCar({ archetype: 'sedan', targetLength: 4.45, targetWidth: 1.86 });
+      sources.npcSedan = 'procedural';
+    }
+
+    const ambulance = ambulanceGltf
+      ? normalizeVehicleModel(ambulanceGltf.scene, 5.2, 2.05, true, carsMap, 0xf8fafc)
+      : null;
+    if (ambulance) sources.ambulance = 'public-glb';
+
+    const firetruck = firetruckGltf
+      ? normalizeVehicleModel(firetruckGltf.scene, 6.2, 2.2, true, carsMap, 0xdc2626)
+      : null;
+    if (firetruck) sources.firetruck = 'public-glb';
+
+    const police = policeGltf
+      ? normalizeVehicleModel(policeGltf.scene, 4.55, 1.9, true, carsMap, 0x1e3a8a)
+      : null;
+    if (police) sources.police = 'public-glb';
+
+    let pedestrian: THREE.Group;
+    let pedestrianAnimations: THREE.AnimationClip[] = [];
+    if (pedGltf) {
+      pedestrian = normalizePedestrianModel(pedGltf.scene);
+      pedestrianAnimations = pedGltf.animations ?? [];
+      sources.pedestrian = 'public-glb';
+    } else {
+      pedestrian = buildProceduralPedestrian();
+      sources.pedestrian = 'procedural';
+    }
+
+    const buildings: InstancedPropTemplate[] = [];
+    for (const [key, g, h, fallbackHex] of [
+      ['building_a', bldgAGltf, 11.5, 0xe2d9c8],
+      ['building_b', bldgBGltf, 13.5, 0xc28568],
+      ['building_c', bldgCGltf, 15.0, 0x64748b],
+      ['building_d', bldgDGltf, 21.0, 0xcbd5e1],
+    ] as const) {
+      if (g) {
+        const tpl = buildInstancedPropTemplate(g.scene, h, {
+          colormapTex: commercialMap,
+          fallbackColorHex: fallbackHex,
+          roughness: 0.65,
+          metalness: 0.14,
+        });
+        if (tpl) {
+          buildings.push(tpl);
+          sources[key] = 'public-glb';
+        }
+      }
+    }
+
+    const streetlamp = lampGltf
+      ? buildInstancedPropTemplate(lampGltf.scene, 6.4, {
+          colormapTex: roadsMap,
+          fallbackColorHex: 0x374151,
+          roughness: 0.4,
+          metalness: 0.6,
+        })
+      : null;
+    if (streetlamp) sources.streetlamp = 'public-glb';
+
+    const roadBarrier = barrierGltf
+      ? buildInstancedPropTemplate(barrierGltf.scene, 1.05, {
+          colormapTex: roadsMap,
+          fallbackColorHex: 0xd97706,
+          roughness: 0.55,
+          metalness: 0.12,
+        })
+      : null;
+    if (roadBarrier) sources.roadBarrier = 'public-glb';
+
+    const treeLarge = treeLGltf
+      ? buildInstancedPropTemplate(treeLGltf.scene, 6.4, {
+          colormapTex: suburbanMap,
+          fallbackColorHex: 0x2e7d32,
+          roughness: 0.86,
+          metalness: 0.02,
+        })
+      : null;
+    if (treeLarge) sources.treeLarge = 'public-glb';
+
+    const treeSmall = treeSGltf
+      ? buildInstancedPropTemplate(treeSGltf.scene, 4.4, {
+          colormapTex: suburbanMap,
+          fallbackColorHex: 0x388e3c,
+          roughness: 0.86,
+          metalness: 0.02,
+        })
+      : null;
+    if (treeSmall) sources.treeSmall = 'public-glb';
+
+    const trafficLight = tlGltf ? tlGltf.scene : null;
+    if (trafficLight) sources.trafficLight = 'public-glb';
+
+    return {
+      vehicles,
+      npcSedan,
+      ambulance,
+      firetruck,
+      police,
+      pedestrian,
+      pedestrianAnimations,
+      cityProps: {
+        streetlamp,
+        trafficLight,
+        roadBarrier,
+        treeLarge,
+        treeSmall,
+        buildings,
+      },
+      sources,
+    };
+  }
+
+  /**
+   * Lazy-loads a specific car's .glb on demand when the player previews or selects it in Garage.
+   */
+  public async ensureCarLoaded(models: LoadedModels, carId: CarModelId): Promise<boolean> {
+    if (this.loadedCarSlots.has(carId)) return false;
+    const inflight = this.loadingCarPromises.get(carId);
+    if (inflight) {
+      await inflight;
+      return true;
+    }
+    const spec = CAR_MODELS.find((c) => c.id === carId);
+    if (!spec) return false;
+
+    const promise = (async () => {
+      const res = await this.loadVehicleSlot(spec, this.cachedCarsMap);
+      models.vehicles[carId] = res.group;
+      models.sources[carId] = res.source;
+      this.loadedCarSlots.add(carId);
+      return res.group;
+    })();
+
+    this.loadingCarPromises.set(carId, promise);
+    try {
+      await promise;
+      return true;
+    } finally {
+      this.loadingCarPromises.delete(carId);
+    }
   }
 
   public async loadAll(): Promise<LoadedModels> {
@@ -709,6 +925,25 @@ export class AssetManager {
     }
     this.dracoLoader = null;
   }
+}
+
+let sharedAssetManager: AssetManager | null = null;
+
+export async function loadEssentialModels(initialCar: CarModelId = 'sedan'): Promise<LoadedModels> {
+  if (!sharedAssetManager) {
+    sharedAssetManager = new AssetManager();
+  }
+  return sharedAssetManager.loadEssential(initialCar);
+}
+
+export async function ensureCarModelLoaded(
+  models: LoadedModels,
+  carId: CarModelId
+): Promise<boolean> {
+  if (!sharedAssetManager) {
+    sharedAssetManager = new AssetManager();
+  }
+  return sharedAssetManager.ensureCarLoaded(models, carId);
 }
 
 export async function loadAllModels(): Promise<LoadedModels> {

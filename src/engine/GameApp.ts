@@ -3,6 +3,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   ACHIEVEMENTS,
   AchievementId,
+  ActiveAvatarMode,
+  AutodromeExerciseId,
   CAR_MODELS,
   CameraMode,
   CarColorId,
@@ -14,7 +16,9 @@ import {
   GraphicsQuality,
   LevelConfig,
   PaintFinishId,
+  PravaExamMode,
   QuizQuestion,
+  QuizTopic,
   RimStyleId,
   SaveData,
   ScreenState,
@@ -23,7 +27,7 @@ import {
   ViolationRecord,
   WeatherMode,
 } from '../types';
-import { FREE_ROAM_LEVEL, LEVELS, pickQuizQuestion, pickTheoryExamQuestions } from '../levels';
+import { FREE_ROAM_LEVEL, LEVELS } from '../levels';
 import {
   DEFAULT_SAVE,
   loadSaveData,
@@ -41,19 +45,33 @@ import {
   renderWebGLFallbackNotice,
   replaceGameCanvas,
 } from './RendererManager';
-import { LoadedModels, loadAllModels } from './ModelLoader';
+import {
+  LoadedModels,
+  ensureCarModelLoaded,
+  loadEssentialModels,
+} from './ModelLoader';
 import { CameraRig } from './CameraRig';
 import { DriveInput } from '../physics/VehiclePhysics';
 import { TrafficRulesEngine, getLawExplanationUz } from '../physics/TrafficRulesEngine';
+import { PedestrianRulesEngine } from '../physics/PedestrianRulesEngine';
+import { AutodromeEngine } from '../physics/AutodromeEngine';
 import { SIGN_CATALOG } from '../data/signs';
 import {
   BuiltCity,
   buildCityForLevel,
+  updateCityDistanceCulling,
+  updatePedestrianLights,
   updateRailwayCrossings,
   updateTrafficLights,
   updateTrafficOfficers,
 } from '../world/CityBuilder';
+import {
+  AutodromeSceneData,
+  buildAutodromeScene,
+  sampleAutodromeRamp,
+} from '../world/AutodromeBuilder';
 import { PlayerVehicle } from '../world/PlayerVehicle';
+import { PedestrianInput, PlayerPedestrian } from '../world/PlayerPedestrian';
 import { PedestrianManager } from '../world/PedestrianAI';
 import { EmergencyVehicleManager, NpcTrafficManager } from '../world/TrafficAI';
 import { StudioShowroom } from '../world/StudioShowroom';
@@ -69,6 +87,12 @@ export class YhqMasterGame {
   private cameraRig: CameraRig;
   private weatherFx: WeatherEffects;
   private rulesEngine = new TrafficRulesEngine();
+  private pedRules = new PedestrianRulesEngine();
+  private autodromeEngine = new AutodromeEngine();
+  private autodromeScene: AutodromeSceneData | null = null;
+  private activeAutodromeArg: AutodromeExerciseId | 'all' = 'all';
+  private avatarMode: ActiveAvatarMode = 'car';
+  private quizModPromise: Promise<typeof import('../data/quizzes')> | null = null;
 
   private lastFrameMs = 0;
   private rafId: number | null = null;
@@ -95,9 +119,11 @@ export class YhqMasterGame {
   private screen: ScreenState = 'title';
   private prevScreenBeforeSettings: ScreenState = 'title';
   private gameMode: GameMode = 'career';
-  private currentLevel: LevelConfig = LEVELS[0];
+  // Start Main Menu backdrop on a clean Driver level (Level 11) so the 3D Car orbits smoothly behind the menu!
+  private currentLevel: LevelConfig = LEVELS.find((l) => l.levelMode === 'driver') ?? LEVELS[0];
   private city: BuiltCity | null = null;
   private player: PlayerVehicle | null = null;
+  private playerPed: PlayerPedestrian | null = null;
   private pedestrians: PedestrianManager | null = null;
   private npcTraffic: NpcTrafficManager | null = null;
   private emergencyMgr: EmergencyVehicleManager | null = null;
@@ -115,8 +141,11 @@ export class YhqMasterGame {
   private lastRearAspect = 0;
   private hudAccum = 0.1;
   private minimapAccum = 0.1;
+  private cullAccum = 0.2;
   private fpsFrames = 0;
   private fpsAccum = 0;
+  private autoPerfTier = 0;
+  private lowFpsStreak = 0;
 
   // Run telemetry
   private levelElapsed = 0;
@@ -134,14 +163,22 @@ export class YhqMasterGame {
   private usedQuizIds = new Set<string>();
   private gpsWaypointIdx = 0;
 
-  // Quiz / Theory exam state
+  // Quiz / Official Prava Theory Exam state
   private activeQuiz: QuizQuestion | null = null;
   private quizAnswered = false;
   private quizAutoResumeTimer = 0;
   private theoryQueue: QuizQuestion[] = [];
   private theoryIdx = 0;
   private theoryCorrect = 0;
+  private theoryMistakes = 0;
+  private theoryMissedLog: ViolationRecord[] = [];
   private isQuickExam = false;
+  private pravaExamMode: PravaExamMode | null = null;
+  private pravaTicketNum: number | null = null;
+  private pravaTopicId: QuizTopic | null = null;
+  private pravaExamTitleUz = 'YHQ Nazariy Imtihon';
+  private pravaTimerSec: number | null = null;
+  private pravaOfficialFailed = false;
 
   // Input state
   private keys = new Set<string>();
@@ -152,6 +189,13 @@ export class YhqMasterGame {
     right: false,
     handbrake: false,
     horn: false,
+  };
+  private pedTouch = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    run: false,
   };
   private paused = false;
 
@@ -193,10 +237,45 @@ export class YhqMasterGame {
         this.audio.playUiClick();
         this.startFreeRoam();
       },
-      onStartQuickExam: () => {
+      onOpenPrava: () => {
         this.audio.unlock();
         this.audio.playUiClick();
-        this.startQuickExam();
+        this.setScreen('prava');
+      },
+      onStartPravaOfficial: () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        void this.startPravaExam('official');
+      },
+      onStartPravaTicket: (ticketNum) => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        void this.startPravaExam('ticket', { ticketNum });
+      },
+      onStartPravaTopic: (topic) => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        void this.startPravaExam('topic', { topic });
+      },
+      onStartPravaMistakes: () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        void this.startPravaExam('mistakes');
+      },
+      onStartAutodrome: (exercise) => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.startAutodrome(exercise);
+      },
+      onExitQuiz: () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.isQuickExam = false;
+        this.pravaExamMode = null;
+        this.pravaTimerSec = null;
+        this.theoryQueue = [];
+        this.activeQuiz = null;
+        this.setScreen('prava');
       },
       onSelectLevel: (id) => {
         this.audio.unlock();
@@ -241,7 +320,14 @@ export class YhqMasterGame {
           this.setScreen('paused');
         } else {
           this.isQuickExam = false;
+          this.pravaExamMode = null;
+          this.pravaTimerSec = null;
           this.theoryQueue = [];
+          if (this.gameMode === 'autodrome') {
+            this.gameMode = 'career';
+            const menuBackdrop = LEVELS.find((l) => l.levelMode === 'driver') ?? LEVELS[0];
+            this.loadLevelWorld(menuBackdrop);
+          }
           this.setScreen('title');
         }
       },
@@ -354,9 +440,18 @@ export class YhqMasterGame {
       onRestartLevel: () => {
         this.audio.unlock();
         this.audio.playUiClick();
-        if (this.isQuickExam) this.startQuickExam();
-        else if (this.gameMode === 'freeroam') this.startFreeRoam();
-        else this.startLevel(this.currentLevel.id);
+        if (this.isQuickExam) {
+          void this.startPravaExam(this.pravaExamMode ?? 'official', {
+            ticketNum: this.pravaTicketNum ?? undefined,
+            topic: this.pravaTopicId ?? undefined,
+          });
+        } else if (this.gameMode === 'autodrome') {
+          this.startAutodrome(this.activeAutodromeArg);
+        } else if (this.gameMode === 'freeroam') {
+          this.startFreeRoam();
+        } else {
+          this.startLevel(this.currentLevel.id);
+        }
       },
       onNextLevel: () => {
         this.audio.unlock();
@@ -391,6 +486,22 @@ export class YhqMasterGame {
       onTouchInput: (key, down) => {
         this.audio.unlock();
         this.touch[key] = down;
+      },
+      onPedLook: (dir) => {
+        this.audio.unlock();
+        this.triggerPedLook(dir);
+      },
+      onToggleVest: () => {
+        this.audio.unlock();
+        this.togglePedVest();
+      },
+      onEnterCar: () => {
+        this.audio.unlock();
+        this.tryEnterCar();
+      },
+      onPedTouchInput: (key, down) => {
+        this.audio.unlock();
+        this.pedTouch[key] = down;
       },
     });
 
@@ -455,16 +566,26 @@ export class YhqMasterGame {
     return group;
   }
 
+  private getQuizModule(): Promise<typeof import('../data/quizzes')> {
+    if (!this.quizModPromise) {
+      this.quizModPromise = import('../data/quizzes');
+    }
+    return this.quizModPromise;
+  }
+
   private async boot(): Promise<void> {
     try {
-      const [loadedSave, loadedModels] = await Promise.all([loadSaveData(), loadAllModels()]);
+      const loadedSave = await loadSaveData();
+      if (this.eventAbort.signal.aborted || this.disposed) return;
+
+      const loadedModels = await loadEssentialModels(loadedSave.selectedCar);
       if (this.eventAbort.signal.aborted || this.disposed) return;
 
       this.save = loadedSave;
       this.models = loadedModels;
       this.audio.setMasterVolume(this.save.masterVolume);
       this.audio.setMuted(this.save.muted);
-      applyRendererQuality(this.renderer, this.save.graphicsQuality);
+      applyRendererQuality(this.renderer, this.save.graphicsQuality, this.autoPerfTier);
       this.weatherFx.setQuality(this.save.graphicsQuality);
       this.handleResize();
       this.hud.renderSettings(this.save);
@@ -479,6 +600,9 @@ export class YhqMasterGame {
       });
       this.player.transmissionMode = this.save.transmissionMode;
       this.scene.add(this.player.root);
+
+      this.playerPed = new PlayerPedestrian();
+      this.scene.add(this.playerPed.root);
 
       this.pedestrians = new PedestrianManager(this.models.pedestrian, this.models.pedestrianAnimations);
       this.scene.add(this.pedestrians.root);
@@ -616,24 +740,35 @@ export class YhqMasterGame {
         }
 
         if (this.screen === 'playing') {
-          if (code === 'KeyQ') this.toggleTurnSignal('left');
-          else if (code === 'KeyE') this.toggleTurnSignal('right');
-          else if (code === 'KeyL') this.toggleHeadlights();
-          else if (code === 'KeyV') this.toggleWipers();
-          else if (code === 'KeyX') this.toggleHazard();
-          else if (code === 'KeyB') this.toggleSeatbelt();
-          else if (code === 'Digit1') this.selectGear('P');
-          else if (code === 'Digit2') this.selectGear('R');
-          else if (code === 'Digit3') this.selectGear('N');
-          else if (code === 'Digit4') this.selectGear('D');
-          else if (code === 'KeyM') {
-            this.save.rearviewMirror = !this.save.rearviewMirror;
-            persistSaveData(this.save);
-            this.audio.playSwitchClick();
-          } else if (code === 'KeyC') {
-            this.audio.playSwitchClick();
-            this.cycleCameraMode();
-          } else if (code === 'Escape' || code === 'KeyP') this.setScreen('paused');
+          if (this.avatarMode === 'pedestrian') {
+            if (code === 'KeyQ') this.triggerPedLook('left');
+            else if (code === 'KeyE') this.triggerPedLook('right');
+            else if (code === 'KeyV') this.togglePedVest();
+            else if (code === 'KeyF') this.tryEnterCar();
+            else if (code === 'KeyC') {
+              this.audio.playSwitchClick();
+              this.cycleCameraMode();
+            } else if (code === 'Escape' || code === 'KeyP') this.setScreen('paused');
+          } else {
+            if (code === 'KeyQ') this.toggleTurnSignal('left');
+            else if (code === 'KeyE') this.toggleTurnSignal('right');
+            else if (code === 'KeyL') this.toggleHeadlights();
+            else if (code === 'KeyV') this.toggleWipers();
+            else if (code === 'KeyX') this.toggleHazard();
+            else if (code === 'KeyB') this.toggleSeatbelt();
+            else if (code === 'Digit1') this.selectGear('P');
+            else if (code === 'Digit2') this.selectGear('R');
+            else if (code === 'Digit3') this.selectGear('N');
+            else if (code === 'Digit4') this.selectGear('D');
+            else if (code === 'KeyM') {
+              this.save.rearviewMirror = !this.save.rearviewMirror;
+              persistSaveData(this.save);
+              this.audio.playSwitchClick();
+            } else if (code === 'KeyC') {
+              this.audio.playSwitchClick();
+              this.cycleCameraMode();
+            } else if (code === 'Escape' || code === 'KeyP') this.setScreen('paused');
+          }
         } else if (this.screen === 'paused' && (code === 'Escape' || code === 'KeyP')) {
           this.setScreen('playing');
         }
@@ -660,6 +795,11 @@ export class YhqMasterGame {
         this.touch.right = false;
         this.touch.handbrake = false;
         this.touch.horn = false;
+        this.pedTouch.forward = false;
+        this.pedTouch.backward = false;
+        this.pedTouch.left = false;
+        this.pedTouch.right = false;
+        this.pedTouch.run = false;
       },
       { signal }
     );
@@ -678,20 +818,23 @@ export class YhqMasterGame {
   }
 
   private cycleGraphicsQuality(): void {
-    const order: GraphicsQuality[] = ['low', 'medium', 'high'];
+    const order: GraphicsQuality[] = ['auto', 'low', 'medium', 'high'];
     const idx = order.indexOf(this.save.graphicsQuality);
     const next = order[(idx + 1) % order.length];
     this.save.graphicsQuality = next;
-    applyRendererQuality(this.renderer, next);
+    this.autoPerfTier = 0;
+    this.lowFpsStreak = 0;
+    applyRendererQuality(this.renderer, next, 0);
     this.weatherFx.setQuality(next);
     this.handleResize();
     persistSaveData(this.save);
     this.audio.playSwitchClick();
     this.hud.renderSettings(this.save);
-    if (this.prevScreenBeforeSettings !== 'paused' && this.city) {
+    if (this.prevScreenBeforeSettings !== 'paused' && this.city && this.gameMode !== 'autodrome') {
       this.loadLevelWorld(this.currentLevel);
     }
     const labels: Record<GraphicsQuality, string> = {
+      auto: 'Grafika: Avto (60 FPS nazorat)',
       low: 'Grafika: Past (Maksimal FPS)',
       medium: 'Grafika: O‘rta (Tavsiya etilgan)',
       high: 'Grafika: Yuqori',
@@ -746,9 +889,20 @@ export class YhqMasterGame {
       licensePlate: this.save.licensePlate,
     };
 
+    const applySelectedModel = () => {
+      this.player?.setModel(modelId, custom);
+      if (this.models) {
+        void ensureCarModelLoaded(this.models, modelId).then((upgraded) => {
+          if (upgraded && !this.disposed && this.save.selectedCar === modelId) {
+            this.player?.setModel(modelId, custom);
+          }
+        });
+      }
+    };
+
     if (this.save.testModeUnlockAll || this.save.unlockedCars.includes(modelId)) {
       this.save.selectedCar = modelId;
-      this.player?.setModel(modelId, custom);
+      applySelectedModel();
       this.audio.playChime();
       persistSaveData(this.save);
       this.hud.renderGarage(this.save);
@@ -759,7 +913,7 @@ export class YhqMasterGame {
       this.save.coins -= spec.price;
       this.save.unlockedCars.push(modelId);
       this.save.selectedCar = modelId;
-      this.player?.setModel(modelId, custom);
+      applySelectedModel();
       this.audio.playSuccess();
       this.checkAchievements();
       persistSaveData(this.save);
@@ -799,7 +953,9 @@ export class YhqMasterGame {
       this.weatherFx.sunLight.intensity = 0.9;
       this.scene.environmentIntensity = 0.65;
 
+      if (this.playerPed) this.playerPed.root.visible = false;
       if (this.player) {
+        this.player.root.visible = true;
         this.player.setCockpitVisible(false);
         this.player.setHeadlights(true, false);
         const p = this.player.root.position;
@@ -823,6 +979,11 @@ export class YhqMasterGame {
       }
       const effWeather = this.getEffectiveWeather(this.currentLevel);
       this.weatherFx.applyLighting(this.scene, effWeather, this.currentLevel);
+      if (this.player && this.playerPed) {
+        const mode = this.currentLevel.levelMode ?? 'driver';
+        this.player.root.visible = mode !== 'pedestrian';
+        this.playerPed.root.visible = this.avatarMode === 'pedestrian';
+      }
     }
   }
 
@@ -854,6 +1015,13 @@ export class YhqMasterGame {
   }
 
   private cycleCameraMode(): void {
+    if (this.avatarMode === 'pedestrian') {
+      const nextPed = this.cameraRig.cyclePedMode();
+      this.hud.showPositiveToast(
+        nextPed === 'first' ? 'Kamera: 1-shaxs (Piyoda ko‘zi)' : 'Kamera: 3-shaxs (Piyoda)'
+      );
+      return;
+    }
     const nextMode = this.cameraRig.cycleMode();
     if (this.player) {
       this.player.setCockpitVisible(this.screen === 'playing' && nextMode === 'cockpit');
@@ -865,6 +1033,83 @@ export class YhqMasterGame {
       top: 'Tepadan Parkovka Kamerasi',
     };
     this.hud.showPositiveToast(`Kamera: ${labels[nextMode]}`);
+  }
+
+  private triggerPedLook(dir: 'left' | 'right'): void {
+    if (!this.playerPed || this.avatarMode !== 'pedestrian') return;
+    this.playerPed.triggerLookGlance(dir);
+    this.audio.playSwitchClick();
+    this.pedRules.recordLookDirection(dir, this.makePedRulesCallbacks());
+  }
+
+  private togglePedVest(): void {
+    if (!this.playerPed || this.avatarMode !== 'pedestrian') return;
+    this.playerPed.setVest(!this.playerPed.vestOn);
+    this.audio.playSeatbeltClick();
+    if (this.playerPed.vestOn) {
+      this.pedRules.recordVestEquipped(this.makePedRulesCallbacks());
+    } else {
+      this.hud.showPositiveToast('Nur qaytaruvchi jilet yechildi');
+    }
+  }
+
+  private tryEnterCar(): void {
+    if (this.avatarMode !== 'pedestrian' || !this.playerPed || !this.player) return;
+    const ez = this.currentLevel.enterCarZone;
+    if (!ez) return;
+    const dist = Math.hypot(this.playerPed.root.position.x - ez.x, this.playerPed.root.position.z - ez.z);
+    if (dist > ez.radius + 1.2) {
+      this.hud.showViolation('Avtomobilga yaqinroq boring, so‘ng [F] tugmasini bosing!', 0);
+      return;
+    }
+    this.avatarMode = 'car';
+    this.playerPed.root.visible = false;
+    this.player.root.visible = true;
+    this.player.reset(ez.x, ez.z, ez.rotY);
+    if (this.city) {
+      if (this.city.enterCarRing) this.city.enterCarRing.visible = false;
+      // Mark pedestrian checkpoints done so driver can drive cleanly to the driving finish
+      for (const cp of this.city.checkpoints) {
+        cp.passed = true;
+        cp.group.visible = false;
+      }
+      this.rulesEngine.checkpointIdx = this.city.checkpoints.length;
+    }
+    this.cameraRig.resetToSpawn(ez.x, ez.z, ez.rotY);
+    this.audio.playSeatbeltClick();
+    this.masteredRules.add('Aralash missiya: Piyodadan haydovchiga o‘tish');
+    this.awardGoodAction(15, 25, 'Avtomobilga o‘tirdingiz! Kamarni (B) taqib marraga haydang!');
+  }
+
+  private makePedRulesCallbacks() {
+    return {
+      onViolation: (id: string, msg: string, pen: number, deductHeart?: boolean) =>
+        this.recordViolation(id, msg, pen, deductHeart),
+      onGoodAction: (coins: number, bonus: number, toast?: string) =>
+        this.awardGoodAction(coins, bonus, toast),
+      onMasteredRule: (label: string) => this.masteredRules.add(label),
+      onSignNearby: (signType: SignType | null) => {
+        if (signType) {
+          this.hud.showSignCard(signType);
+          if (!this.announcedSignTypes.has(signType)) {
+            this.announcedSignTypes.add(signType);
+            const def = SIGN_CATALOG[signType];
+            this.audio.announceSign(def.speechUz);
+            this.masteredRules.add(`${def.code} ${def.nameUz}`);
+          }
+        } else {
+          this.hud.hideSignCard();
+        }
+      },
+      onCheckpointPassed: (idx: number, total: number) => {
+        this.audio.playCheckpoint();
+        this.score += 5;
+        this.hud.showPositiveToast(`Nazorat nuqtasi ${idx}/${total} o‘tildi!`);
+      },
+      onQuizOrbHit: (signType?: SignType) => this.triggerQuiz(signType),
+      onFinishLevel: (passed: boolean) => this.finishLevel(passed),
+      onToastInfo: (msg: string) => this.hud.showViolation(msg, 0),
+    };
   }
 
   private selectGear(gear: GearState): void {
@@ -991,7 +1236,16 @@ export class YhqMasterGame {
     return w === 'night' || w === 'rain' || w === 'fog' || w === 'snow';
   }
 
+  private disposeAutodromeWorld(): void {
+    if (!this.autodromeScene) return;
+    this.scene.remove(this.autodromeScene.group);
+    disposeObjectTree(this.autodromeScene.group, false);
+    this.autodromeScene = null;
+    this.hud.updateAutodromeHud(null);
+  }
+
   private loadLevelWorld(level: LevelConfig): void {
+    this.disposeAutodromeWorld();
     this.currentLevel = level;
     const effWeather = this.getEffectiveWeather(level);
     const isNight = effWeather === 'night' || Boolean(level.isNight);
@@ -1007,15 +1261,41 @@ export class YhqMasterGame {
     this.city = buildCityForLevel(level, effWeather, this.save.graphicsQuality, this.models?.cityProps);
     this.scene.add(this.city.root);
 
-    this.pedestrians?.configure(level.crosswalks, level.spawn);
-    this.npcTraffic?.configure(level.npcPaths);
-    this.emergencyMgr?.configure(level.emergencyPaths);
+    if (this.pedestrians) {
+      this.pedestrians.root.visible = true;
+      this.pedestrians.configure(level.crosswalks, level.spawn);
+    }
+    if (this.npcTraffic) {
+      this.npcTraffic.root.visible = true;
+      this.npcTraffic.configure(level.npcPaths);
+    }
+    if (this.emergencyMgr) {
+      this.emergencyMgr.root.visible = true;
+      this.emergencyMgr.configure(level.emergencyPaths);
+    }
+
+    const mode = level.levelMode ?? 'driver';
+    const isPedStart = mode === 'pedestrian' || mode === 'hybrid';
+    this.avatarMode = isPedStart ? 'pedestrian' : 'car';
 
     if (this.player) {
       this.player.reset(level.spawn.x, level.spawn.z, level.spawn.rotY);
       this.player.transmissionMode = this.save.transmissionMode;
       const showCones = isNight || isRain || effWeather === 'fog';
       this.player.setHeadlights(this.screen !== 'playing' ? isNight : false, showCones);
+      this.player.root.visible = mode !== 'pedestrian';
+    }
+
+    if (this.playerPed) {
+      const pSpawn = level.pedestrianSpawn ?? level.spawn;
+      this.playerPed.reset(pSpawn.x, pSpawn.z, pSpawn.rotY, true);
+      this.playerPed.root.visible = isPedStart;
+    }
+
+    if (isPedStart) {
+      const pSpawn = level.pedestrianSpawn ?? level.spawn;
+      this.cameraRig.resetToPedestrian(pSpawn.x, pSpawn.z, pSpawn.rotY);
+    } else {
       this.cameraRig.resetToSpawn(level.spawn.x, level.spawn.z, level.spawn.rotY);
     }
   }
@@ -1042,6 +1322,7 @@ export class YhqMasterGame {
     this.theoryCorrect = 0;
     this.gpsWaypointIdx = 0;
     this.rulesEngine.reset(level);
+    this.pedRules.reset();
   }
 
   public startLevel(levelId: number): void {
@@ -1056,10 +1337,33 @@ export class YhqMasterGame {
     this.setScreen('playing');
 
     if (level.theoryExamCount && level.theoryExamCount > 0) {
-      this.theoryQueue = pickTheoryExamQuestions(level.theoryExamCount);
-      this.theoryIdx = 0;
-      this.theoryCorrect = 0;
-      this.openNextTheoryQuestion();
+      void this.getQuizModule().then((mod) => {
+        if (this.disposed) return;
+        this.pravaExamMode = 'official';
+        this.pravaTicketNum = null;
+        this.pravaTopicId = null;
+        this.pravaExamTitleUz = level.titleUz;
+        this.pravaTimerSec = 25 * 60;
+        this.pravaOfficialFailed = false;
+        this.theoryMistakes = 0;
+        this.theoryMissedLog = [];
+        this.theoryQueue = mod.pickOfficialPravaExam(level.theoryExamCount!);
+        this.theoryIdx = 0;
+        this.theoryCorrect = 0;
+        this.openNextTheoryQuestion();
+      });
+      return;
+    }
+
+    const mode = level.levelMode ?? 'driver';
+    if (mode === 'pedestrian' || mode === 'hybrid') {
+      if (level.requireVestAtNight) {
+        this.hud.showPositiveToast('Kechasi avval V bosib nur qaytaruvchi jilet kiying!');
+      } else if (level.requireLookBothWays) {
+        this.hud.showPositiveToast('Zebradan o‘tishdan oldin Q (chapga) va E (o‘ngga) qarang!');
+      } else {
+        this.hud.showPositiveToast('WASD/strelkalar bilan trotuar bo‘ylab xavfsiz yuring!');
+      }
       return;
     }
 
@@ -1084,11 +1388,109 @@ export class YhqMasterGame {
     this.setScreen('playing');
   }
 
-  public startQuickExam(): void {
+  public startAutodrome(exercise: AutodromeExerciseId | 'all' = 'all'): void {
+    this.isQuickExam = false;
+    this.pravaExamMode = null;
+    this.pravaTimerSec = null;
+    this.gameMode = 'autodrome';
+    this.activeAutodromeArg = exercise;
+    this.avatarMode = 'car';
+
+    if (this.city) {
+      this.scene.remove(this.city.root);
+      this.city.dispose();
+      this.city = null;
+    }
+    this.disposeAutodromeWorld();
+
+    if (this.pedestrians) this.pedestrians.root.visible = false;
+    if (this.npcTraffic) this.npcTraffic.root.visible = false;
+    if (this.emergencyMgr) this.emergencyMgr.root.visible = false;
+    if (this.playerPed) this.playerPed.root.visible = false;
+
+    const autodromeLevelStub: LevelConfig = {
+      ...FREE_ROAM_LEVEL,
+      id: 0,
+      chapter: 0,
+      isFreeRoam: false,
+      isNight: false,
+      defaultSpeedLimit: 20,
+      titleUz: exercise === 'all' ? '3D Avtodrom Amaliy Imtihoni (5/5)' : '3D Avtodrom Mashqi',
+      objectiveUz: 'Konuslarga tegmasdan rasmiy YHXX avtodrom mashqlarini bajaring!',
+    };
+    this.currentLevel = autodromeLevelStub;
+    this.weatherFx.applyLighting(this.scene, 'sunny', autodromeLevelStub);
+
+    this.autodromeScene = buildAutodromeScene(this.models?.cityProps);
+    this.scene.add(this.autodromeScene.group);
+
+    const spawn = this.autodromeEngine.start(exercise);
+    this.resetRunState(autodromeLevelStub);
+    this.score = 100;
+    this.hearts = 3;
+
+    if (this.player) {
+      this.player.root.visible = true;
+      this.player.reset(spawn.x, spawn.z, spawn.rotY);
+      this.player.seatbeltOn = true;
+      this.player.transmissionMode = this.save.transmissionMode;
+      this.player.setHeadlights(false, false);
+    }
+    this.cameraRig.resetToSpawn(spawn.x, spawn.z, spawn.rotY);
+
+    this.hud.setAutodromeHeader(
+      exercise === 'all'
+        ? '3D AVTODROM • Amaliy Imtihon (5/5)'
+        : `3D AVTODROM • ${this.autodromeEngine.getActiveMeta().titleUz}`,
+      this.autodromeEngine.getActiveMeta().instructionUz
+    );
+    this.hud.updateAutodromeHud(this.autodromeEngine.getHudSnapshot());
+    this.setScreen('playing');
+    this.hud.showPositiveToast('3D Avtodrom boshlandi! Konuslarga tegmasdan aniq manyovr qiling.');
+  }
+
+  public async startPravaExam(
+    mode: PravaExamMode,
+    opts?: { ticketNum?: number; topic?: QuizTopic }
+  ): Promise<void> {
+    const mod = await this.getQuizModule();
+    if (this.disposed) return;
+
     this.isQuickExam = true;
+    this.pravaExamMode = mode;
+    this.pravaTicketNum = opts?.ticketNum ?? null;
+    this.pravaTopicId = opts?.topic ?? null;
+    this.pravaOfficialFailed = false;
+    this.theoryMistakes = 0;
+    this.theoryMissedLog = [];
     this.gameMode = 'career';
     this.resetRunState(this.currentLevel);
-    this.theoryQueue = pickTheoryExamQuestions(20);
+
+    if (mode === 'official') {
+      this.pravaExamTitleUz = 'RASMIY YHXX IMTIHONI';
+      this.pravaTimerSec = 25 * 60;
+      this.theoryQueue = mod.pickOfficialPravaExam(20);
+    } else if (mode === 'ticket') {
+      const tNum = opts?.ticketNum ?? 1;
+      this.pravaExamTitleUz = `BILET #${tNum}`;
+      this.pravaTimerSec = 25 * 60;
+      this.theoryQueue = mod.getPravaTicketQuestions(tNum);
+    } else if (mode === 'topic') {
+      const tMeta = mod.QUIZ_TOPIC_META.find((m) => m.id === opts?.topic);
+      this.pravaExamTitleUz = tMeta ? tMeta.nameUz.toUpperCase() : 'MAVZU BO‘YICHA TEST';
+      this.pravaTimerSec = null;
+      this.theoryQueue = mod.getQuestionsByTopic(opts?.topic ?? 'signs', 20);
+    } else {
+      this.pravaExamTitleUz = 'XATOLAR USTIDA ISHLASH';
+      this.pravaTimerSec = null;
+      this.theoryQueue = mod.getQuestionsByIds(this.save.wrongQuizIds);
+      if (this.theoryQueue.length === 0) {
+        this.hud.showPositiveToast('Hozircha xato qilingan savollar yo‘q!');
+        this.setScreen('prava');
+        return;
+      }
+    }
+
     this.theoryIdx = 0;
     this.theoryCorrect = 0;
     this.openNextTheoryQuestion();
@@ -1096,10 +1498,14 @@ export class YhqMasterGame {
 
   private openNextTheoryQuestion(): void {
     if (this.theoryIdx >= this.theoryQueue.length) {
-      const passed = this.theoryCorrect >= Math.ceil(this.theoryQueue.length * 0.8);
-      this.score = Math.round((this.theoryCorrect / Math.max(1, this.theoryQueue.length)) * 100);
+      const total = Math.max(1, this.theoryQueue.length);
+      const isOfficialOrTicket = this.pravaExamMode === 'official' || this.pravaExamMode === 'ticket';
+      const passed = isOfficialOrTicket
+        ? this.theoryMistakes <= 2 && this.theoryCorrect >= Math.min(18, total)
+        : this.theoryCorrect >= Math.ceil(total * 0.8);
+      this.score = Math.round((this.theoryCorrect / total) * 100);
       if (passed) {
-        this.masteredRules.add(`YHQ Nazariy Imtihon: ${this.theoryCorrect}/${this.theoryQueue.length}`);
+        this.masteredRules.add(`${this.pravaExamTitleUz}: ${this.theoryCorrect}/${total}`);
       }
       this.finishLevel(passed);
       return;
@@ -1112,6 +1518,12 @@ export class YhqMasterGame {
       index: this.theoryIdx,
       total: this.theoryQueue.length,
       correct: this.theoryCorrect,
+      mistakes: this.theoryMistakes,
+      maxMistakes: this.pravaExamMode === 'official' || this.pravaExamMode === 'ticket' ? 2 : undefined,
+      titleUz: this.pravaExamTitleUz,
+      timeRemainingSec: this.pravaTimerSec,
+      failedFlag: this.pravaOfficialFailed,
+      allowExit: this.isQuickExam,
     });
     this.setScreen('quiz');
   }
@@ -1132,15 +1544,18 @@ export class YhqMasterGame {
   }
 
   private triggerQuiz(preferredSignType?: SignType): void {
-    const q = pickQuizQuestion(preferredSignType, this.usedQuizIds);
-    this.usedQuizIds.add(q.id);
-    this.activeQuiz = q;
-    this.quizAnswered = false;
-    this.quizAutoResumeTimer = 0;
-    if (this.player) this.player.speed = 0;
-    this.audio.playChime();
-    this.hud.openQuizModal(q);
-    this.setScreen('quiz');
+    void this.getQuizModule().then((mod) => {
+      if (this.disposed || this.screen !== 'playing') return;
+      const q = mod.pickQuizQuestion(preferredSignType, this.usedQuizIds);
+      this.usedQuizIds.add(q.id);
+      this.activeQuiz = q;
+      this.quizAnswered = false;
+      this.quizAutoResumeTimer = 0;
+      if (this.player) this.player.speed = 0;
+      this.audio.playChime();
+      this.hud.openQuizModal(q);
+      this.setScreen('quiz');
+    });
   }
 
   private handleQuizAnswer(selectedIndex: number): void {
@@ -1150,6 +1565,8 @@ export class YhqMasterGame {
     const isCorrect = selectedIndex === this.activeQuiz.correctIndex;
     this.save.totalQuizzesAnswered++;
     let earnedCoins = 0;
+    let officialFailBanner: string | undefined;
+
     if (isCorrect) {
       this.save.totalQuizzesCorrect++;
       this.streak++;
@@ -1158,24 +1575,56 @@ export class YhqMasterGame {
       this.save.xp += 25;
       this.score += 50;
       if (this.theoryQueue.length > 0) this.theoryCorrect++;
+      const wIdx = this.save.wrongQuizIds.indexOf(this.activeQuiz.id);
+      if (wIdx !== -1) this.save.wrongQuizIds.splice(wIdx, 1);
       this.advanceQuest('quiz_correct', 1);
       this.checkAchievements();
       persistSaveData(this.save);
       this.audio.playSuccess();
       this.masteredRules.add('YHQ test savoli to‘g‘ri yechildi');
-      this.quizAutoResumeTimer = 1.6;
+      this.quizAutoResumeTimer = this.isQuickExam ? 0 : 1.6;
     } else {
       this.streak = 0;
+      if (!this.save.wrongQuizIds.includes(this.activeQuiz.id)) {
+        this.save.wrongQuizIds.push(this.activeQuiz.id);
+      }
+      if (this.theoryQueue.length > 0) {
+        this.theoryMistakes++;
+        this.theoryMissedLog.push({
+          id: this.activeQuiz.id,
+          messageUz: this.activeQuiz.questionUz,
+          lawNoteUz: `To‘g‘ri javob: ${this.activeQuiz.options[this.activeQuiz.correctIndex]} — ${this.activeQuiz.explanationUz}`,
+          penalty: 5,
+          time: this.theoryIdx + 1,
+        });
+        if (
+          (this.pravaExamMode === 'official' || this.pravaExamMode === 'ticket') &&
+          this.theoryMistakes >= 3
+        ) {
+          this.pravaOfficialFailed = true;
+          officialFailBanner =
+            '⚠ Imtihondan o‘ta olmadingiz (3 ta xato)! Barcha xatolarni ko‘rib chiqishingiz yoki chiqishingiz mumkin.';
+        }
+      }
       persistSaveData(this.save);
       this.audio.playViolation();
-      this.quizAutoResumeTimer = 2.4;
+      this.quizAutoResumeTimer = this.isQuickExam ? 0 : 2.4;
     }
 
     this.hud.resolveQuizModal(
       selectedIndex,
       this.activeQuiz.correctIndex,
       this.activeQuiz.explanationUz,
-      earnedCoins
+      earnedCoins,
+      officialFailBanner,
+      this.theoryQueue.length > 0
+        ? {
+            correct: this.theoryCorrect,
+            mistakes: this.theoryMistakes,
+            maxMistakes:
+              this.pravaExamMode === 'official' || this.pravaExamMode === 'ticket' ? 2 : undefined,
+          }
+        : undefined
     );
   }
 
@@ -1189,6 +1638,18 @@ export class YhqMasterGame {
       return;
     }
     this.setScreen('playing');
+  }
+
+  private getPedInput(): PedestrianInput {
+    return {
+      forward: this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.pedTouch.forward,
+      backward: this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.pedTouch.backward,
+      left: this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.pedTouch.left,
+      right: this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.pedTouch.right,
+      run: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.pedTouch.run,
+      lookLeft: this.keys.has('KeyQ'),
+      lookRight: this.keys.has('KeyE'),
+    };
   }
 
   private getDriveInput(): { drive: DriveInput; horn: boolean } {
@@ -1274,16 +1735,31 @@ export class YhqMasterGame {
   }
 
   private updateGpsArrow(dt: number): void {
-    if (!this.player || !this.city) return;
+    if (!this.city) return;
     if (this.currentLevel.hideGps) {
       this.gpsArrow.visible = false;
       return;
     }
-    const p = this.player.root.position;
+    const activePos =
+      this.avatarMode === 'pedestrian' && this.playerPed
+        ? this.playerPed.root.position
+        : this.player?.root.position;
+    if (!activePos) return;
+    const p = activePos;
     let targetX = this.currentLevel.finish.x;
     let targetZ = this.currentLevel.finish.z;
 
-    if (this.currentLevel.isFreeRoam) {
+    if (this.avatarMode === 'pedestrian') {
+      const cps = this.city.checkpoints;
+      if (this.pedRules.checkpointIdx < cps.length) {
+        targetX = cps[this.pedRules.checkpointIdx].def.x;
+        targetZ = cps[this.pedRules.checkpointIdx].def.z;
+      } else if (this.currentLevel.enterCarZone) {
+        targetX = this.currentLevel.enterCarZone.x;
+        targetZ = this.currentLevel.enterCarZone.z;
+      }
+      this.gpsArrow.visible = this.screen === 'playing';
+    } else if (this.currentLevel.isFreeRoam) {
       let bestDist = Infinity;
       let found = false;
       for (const qo of this.city.quizOrbs) {
@@ -1335,14 +1811,26 @@ export class YhqMasterGame {
         this.audio.playSuccess();
         this.save.coins += earnedCoins;
         this.save.xp += earnedXp;
+        if (this.pravaExamMode === 'official') {
+          this.save.theoryExamPassed = true;
+        } else if (this.pravaExamMode === 'ticket' && this.pravaTicketNum !== null) {
+          if (!this.save.passedTickets.includes(this.pravaTicketNum)) {
+            this.save.passedTickets.push(this.pravaTicketNum);
+            this.save.passedTickets.sort((a, b) => a - b);
+          }
+        }
       }
       this.checkAchievements();
       persistSaveData(this.save);
+      const passNeed =
+        this.pravaExamMode === 'official' || this.pravaExamMode === 'ticket'
+          ? Math.min(18, this.theoryQueue.length)
+          : Math.ceil(this.theoryQueue.length * 0.8);
       const examLevel: LevelConfig = {
         ...this.currentLevel,
         id: 0,
-        titleUz: 'YHQ Tezkor Imtihon (20 savol)',
-        subtitleUz: `Natija: ${this.theoryCorrect}/${this.theoryQueue.length} to‘g‘ri javob (O‘tish bali: 16/20)`,
+        titleUz: this.pravaExamTitleUz,
+        subtitleUz: `Natija: ${this.theoryCorrect}/${this.theoryQueue.length} to‘g‘ri (${this.theoryMistakes} xato • O‘tish sharti: ${passNeed}/${this.theoryQueue.length})`,
       };
       this.hud.showSummary({
         passed,
@@ -1353,7 +1841,42 @@ export class YhqMasterGame {
         earnedXp,
         level: examLevel,
         masteredRules: Array.from(this.masteredRules),
-        violations: [],
+        violations: this.theoryMissedLog,
+        hasNext: false,
+      });
+      this.setScreen('summary');
+      return;
+    }
+
+    if (this.gameMode === 'autodrome') {
+      const snap = this.autodromeEngine.getHudSnapshot();
+      for (const exId of snap.completedIds) {
+        if (!this.save.autodromeCompletedExercises.includes(exId)) {
+          this.save.autodromeCompletedExercises.push(exId);
+        }
+      }
+      if (passed) {
+        this.audio.playSuccess();
+        this.save.coins += earnedCoins + 60;
+        this.save.xp += earnedXp + 80;
+        if (snap.isFullExam || this.save.autodromeCompletedExercises.length >= 5) {
+          this.save.autodromePassed = true;
+          this.masteredRules.add('🏅 Amaliy Imtihon Topshirildi (5/5 Avtodrom)');
+        }
+      }
+      this.checkAchievements();
+      persistSaveData(this.save);
+      this.hud.updateAutodromeHud(null);
+      this.hud.showSummary({
+        passed,
+        stars: !passed ? 0 : snap.conesHit === 0 && snap.score >= 90 ? 3 : snap.score >= 70 ? 2 : 1,
+        score: snap.score,
+        smoothnessScore: 100,
+        earnedCoins: passed ? earnedCoins + 60 : 0,
+        earnedXp: passed ? earnedXp + 80 : 15,
+        level: this.currentLevel,
+        masteredRules: Array.from(this.masteredRules),
+        violations: this.violations,
         hasNext: false,
       });
       this.setScreen('summary');
@@ -1417,12 +1940,16 @@ export class YhqMasterGame {
 
     if (this.city) {
       updateTrafficLights(this.city.trafficLights, this.levelElapsed);
+      updatePedestrianLights(this.city.pedestrianLights, this.levelElapsed);
       updateTrafficOfficers(this.city.trafficOfficers, this.levelElapsed);
       updateRailwayCrossings(this.city.railwayCrossings, this.levelElapsed);
 
       const pulse = 1 + Math.sin(this.levelElapsed * 4) * 0.06;
       this.city.finishRing.scale.set(pulse, pulse, 1);
       this.city.finishBeam.rotation.y += dt * 0.8;
+      if (this.city.enterCarRing && this.city.enterCarRing.visible) {
+        this.city.enterCarRing.scale.set(pulse, pulse, 1);
+      }
 
       for (const cp of this.city.checkpoints) {
         if (!cp.passed) cp.ring.scale.set(pulse, pulse, 1);
@@ -1436,10 +1963,22 @@ export class YhqMasterGame {
     }
 
     const effWeather = this.getEffectiveWeather(this.currentLevel);
+    const isNight = effWeather === 'night' || Boolean(this.currentLevel.isNight);
     const isRain = effWeather === 'rain' || Boolean(this.currentLevel.isRain);
     const isSnow = effWeather === 'snow' || Boolean(this.currentLevel.isSnow);
 
-    if (this.player) {
+    if (this.avatarMode === 'pedestrian' && this.playerPed) {
+      this.weatherFx.update(
+        dt,
+        this.levelElapsed,
+        this.playerPed.root.position,
+        this.playerPed.yaw,
+        this.playerPed.moveSpeed * 3.6,
+        0,
+        isRain,
+        isSnow
+      );
+    } else if (this.player) {
       this.weatherFx.update(
         dt,
         this.levelElapsed,
@@ -1450,6 +1989,265 @@ export class YhqMasterGame {
         isRain,
         isSnow
       );
+    }
+
+    if (this.screen === 'playing' && this.gameMode === 'autodrome' && this.autodromeScene && this.player) {
+      const { drive, horn } = this.getDriveInput();
+      const pp = this.player.root.position;
+      const ramp = sampleAutodromeRamp(pp.x, pp.z, this.player.root.rotation.y);
+
+      const hit = this.player.update(
+        dt,
+        drive,
+        this.autodromeScene.bounds,
+        this.autodromeScene.boxColliders,
+        this.autodromeScene.circleColliders,
+        [],
+        false,
+        false,
+        false,
+        false,
+        (high) => this.audio.playTurnClick(high),
+        () => this.audio.playWiperSwish(),
+        ramp.onRamp ? ramp : null
+      );
+
+      if (hit && this.collisionCooldown <= 0) {
+        this.collisionCooldown = 1.4;
+        this.cameraRig.triggerShake(0.32, 0.35);
+        this.audio.playCrash();
+        this.autodromeEngine.score = Math.max(0, this.autodromeEngine.score - 10);
+        this.hud.showViolation('Avtodrom to‘sig‘iga tegdingiz! (-10 ball)', 10);
+      }
+
+      this.audio.setHorn(horn);
+      this.audio.updateEngine(this.player.getSpeedKmh(), true, this.player.gear, this.player.isRevving);
+      this.audio.updateTireScreech(this.player.tireSlipIntensity);
+      this.audio.updateAmbientWeather(false, false, true);
+
+      const autoEvents = this.autodromeEngine.update(
+        dt,
+        this.autodromeScene,
+        this.player.root.position.x,
+        this.player.root.position.z,
+        this.player.root.rotation.y,
+        this.player.speed,
+        drive.handbrake || drive.brake
+      );
+
+      for (const ev of autoEvents) {
+        if (ev.type === 'penalty') {
+          this.audio.playViolation();
+          this.cameraRig.triggerShake(0.22, 0.25);
+          this.hud.showViolation(ev.messageUz, Math.abs(ev.deltaScore ?? 15));
+          this.violations.push({
+            id: 'autodrome_cone',
+            messageUz: ev.messageUz,
+            lawNoteUz: 'Amaliy imtihonda konuslarga tegish yoki estakadada 30 sm dan ortiq ortga siljish jarima balli beradi.',
+            penalty: Math.abs(ev.deltaScore ?? 15),
+            time: this.levelElapsed,
+          });
+        } else if (ev.type === 'success') {
+          this.audio.playChime();
+          this.hud.showPositiveToast(ev.messageUz);
+        } else if (ev.type === 'info') {
+          this.hud.showPositiveToast(ev.messageUz);
+          if (ev.nextSpawn) {
+            this.player.reset(ev.nextSpawn.x, ev.nextSpawn.z, ev.nextSpawn.rotY);
+            this.player.seatbeltOn = true;
+            this.cameraRig.resetToSpawn(ev.nextSpawn.x, ev.nextSpawn.z, ev.nextSpawn.rotY);
+          }
+        } else if (ev.type === 'exercise_done') {
+          this.audio.playSuccess();
+          this.masteredRules.add(ev.messageUz);
+          this.hud.showPositiveToast(ev.messageUz);
+        } else if (ev.type === 'exam_done') {
+          this.score = this.autodromeEngine.score;
+          this.finishLevel(this.autodromeEngine.score >= 55);
+          return;
+        }
+      }
+
+      this.score = this.autodromeEngine.score;
+      this.weatherFx.updateSunTarget(this.player.root.position.x, this.player.root.position.z);
+      this.gpsArrow.visible = false;
+
+      // 10 Hz HUD & Autodrome Minimap update
+      this.hudAccum += dt;
+      if (this.hudAccum >= 0.1) {
+        const hudDt = this.hudAccum;
+        this.hudAccum = 0;
+        const snap = this.autodromeEngine.getHudSnapshot();
+        this.hud.updateAutodromeHud(snap);
+        this.hud.drawAutodromeMinimap(
+          this.autodromeScene.bounds,
+          this.player.root.position.x,
+          this.player.root.position.z,
+          this.player.root.rotation.y,
+          snap.activeExercise.targetMarker.x,
+          snap.activeExercise.targetMarker.z,
+          this.autodromeScene.cones
+        );
+        this.hud.updateHud({
+          score: this.score,
+          smoothnessScore: 100,
+          hearts: this.hearts,
+          coins: this.save.coins,
+          streak: this.streak,
+          checkpointIndex: this.autodromeEngine.completedIds.length,
+          checkpointTotal: this.activeAutodromeArg === 'all' ? 5 : 1,
+          speedKmh: this.player.getSpeedKmh(),
+          speedLimit: 20,
+          gear: this.player.gear,
+          transmissionMode: this.save.transmissionMode,
+          wipersOn: false,
+          showCockpitRain: false,
+          signal: this.player.signal,
+          hazardOn: this.player.hazardOn,
+          headlightsOn: this.player.headlightsOn,
+          seatbeltOn: true,
+          rearviewMirror: this.save.rearviewMirror,
+          timeRemainingSec: null,
+          fuelPercent: null,
+          blinkOn: this.player.blinkOn,
+          muted: this.audio.isMuted(),
+          cameraMode: this.cameraRig.mode,
+          avatarMode: 'car',
+          dt: hudDt,
+        });
+      }
+
+      this.cameraRig.update(dt, this.screen, this.player);
+      this.syncWindowState();
+      return;
+    }
+
+    if (this.screen === 'playing' && this.avatarMode === 'pedestrian' && this.playerPed && this.city) {
+      const pedInput = this.getPedInput();
+      const npcColliders = this.npcTraffic ? this.npcTraffic.getColliders() : [];
+      const { hitNpc } = this.playerPed.update(
+        dt,
+        pedInput,
+        this.cameraRig.pedOrbitYaw,
+        this.currentLevel,
+        this.currentLevel.bounds,
+        this.city.colliders,
+        this.city.circleColliders,
+        npcColliders
+      );
+
+      this.audio.updateEngine(0, false);
+      this.audio.updateTireScreech(0);
+      this.audio.updateAmbientWeather(isRain, isSnow, true);
+
+      this.pedestrians?.update(
+        dt,
+        this.playerPed.root.position,
+        0,
+        this.city.trafficLights,
+        this.city.colliders
+      );
+
+      this.npcTraffic?.update(
+        dt,
+        this.playerPed.root.position,
+        this.city.trafficLights,
+        this.city.railwayCrossings,
+        this.currentLevel.crosswalks,
+        (cwId) => this.pedestrians?.isCrosswalkOccupied(cwId) ?? false,
+        {
+          pos: this.playerPed.root.position,
+          active: true,
+          vestOn: this.playerPed.vestOn,
+          isNight,
+          isRain,
+          onHonk: () => {
+            this.audio.setHorn(true);
+            window.setTimeout(() => {
+              if (!this.disposed) this.audio.setHorn(false);
+            }, 340);
+          },
+        }
+      );
+
+      if (this.screen === 'playing') {
+        this.pedRules.update(
+          dt,
+          this.currentLevel,
+          this.city,
+          this.playerPed,
+          npcColliders,
+          hitNpc,
+          this.makePedRulesCallbacks()
+        );
+        this.updateGpsArrow(dt);
+      }
+
+      const pp = this.playerPed.root.position;
+      this.weatherFx.updateSunTarget(pp.x, pp.z);
+      this.cullAccum += dt;
+      if (this.cullAccum >= 0.2) {
+        this.cullAccum = 0;
+        updateCityDistanceCulling(this.city, pp.x, pp.z, 160);
+      }
+
+      this.hudAccum += dt;
+      if (this.hudAccum >= 0.1) {
+        const hudDt = this.hudAccum;
+        this.hudAccum = 0;
+        this.hud.updateHud({
+          score: this.score,
+          smoothnessScore: this.smoothnessScore,
+          hearts: this.hearts,
+          coins: this.save.coins,
+          streak: this.streak,
+          checkpointIndex: this.pedRules.checkpointIdx,
+          checkpointTotal: this.city.checkpoints.length,
+          speedKmh: this.playerPed.moveSpeed * 3.6,
+          speedLimit: this.currentLevel.defaultSpeedLimit,
+          gear: 'P',
+          transmissionMode: this.save.transmissionMode,
+          wipersOn: false,
+          showCockpitRain: false,
+          signal: 'none',
+          hazardOn: false,
+          headlightsOn: false,
+          seatbeltOn: true,
+          rearviewMirror: false,
+          timeRemainingSec: this.rulesEngine.timeRemainingSec,
+          fuelPercent: null,
+          blinkOn: false,
+          muted: this.audio.isMuted(),
+          cameraMode: this.cameraRig.mode,
+          avatarMode: 'pedestrian',
+          pedCamMode: this.cameraRig.pedMode,
+          pedMoving: this.playerPed.isMoving,
+          pedRunning: this.playerPed.isRunning,
+          lookedLeft: this.pedRules.lookedLeft,
+          lookedRight: this.pedRules.lookedRight,
+          vestOn: this.playerPed.vestOn,
+          nearEnterCar: this.pedRules.nearEnterCar,
+          dt: hudDt,
+        });
+      }
+
+      this.minimapAccum += dt;
+      if (this.minimapAccum >= 0.1) {
+        this.minimapAccum = 0;
+        this.hud.drawMinimap(
+          this.currentLevel,
+          pp.x,
+          pp.z,
+          this.playerPed.yaw,
+          this.city.trafficLights,
+          this.city.quizOrbs,
+          this.city.checkpoints
+        );
+      }
+
+      this.cameraRig.updatePedestrian(dt, this.screen, this.playerPed);
+      this.syncWindowState();
+      return;
     }
 
     if (this.screen === 'playing' && this.player && this.city) {
@@ -1581,10 +2379,15 @@ export class YhqMasterGame {
 
       const pp = this.player.root.position;
       this.weatherFx.updateSunTarget(pp.x, pp.z);
+      this.cullAccum += dt;
+      if (this.cullAccum >= 0.2) {
+        this.cullAccum = 0;
+        updateCityDistanceCulling(this.city, pp.x, pp.z, 160);
+      }
 
-      // Throttled HUD updates (~15 Hz) — decouples heavy DOM/Canvas updates from 60 FPS WebGL loop
+      // Throttled HUD updates (10 Hz max) — decouples heavy DOM/Canvas updates from 60 FPS WebGL loop
       this.hudAccum += dt;
-      if (this.hudAccum >= 0.065) {
+      if (this.hudAccum >= 0.1) {
         const hudDt = this.hudAccum;
         this.hudAccum = 0;
         this.hud.updateHud({
@@ -1611,13 +2414,14 @@ export class YhqMasterGame {
           blinkOn: this.player.blinkOn,
           muted: this.audio.isMuted(),
           cameraMode: this.cameraRig.mode,
+          avatarMode: 'car',
           dt: hudDt,
         });
       }
 
-      // Throttled Minimap 2D canvas redraw (~12 Hz)
+      // Throttled Minimap 2D canvas redraw (10 Hz max)
       this.minimapAccum += dt;
-      if (this.minimapAccum >= 0.08) {
+      if (this.minimapAccum >= 0.1) {
         this.minimapAccum = 0;
         this.hud.drawMinimap(
           this.currentLevel,
@@ -1659,7 +2463,7 @@ export class YhqMasterGame {
     this.renderer.setViewport(0, 0, w, h);
     this.renderer.render(this.scene, this.cameraRig.camera);
 
-    if (this.screen === 'playing' && this.save.rearviewMirror) {
+    if (this.screen === 'playing' && this.avatarMode === 'car' && this.save.rearviewMirror) {
       const mw = Math.min(280, Math.floor(w * 0.4));
       const mh = 78;
       const mx = Math.floor((w - mw) / 2);
@@ -1688,6 +2492,7 @@ export class YhqMasterGame {
     this.audio.dispose();
     this.player?.dispose();
     this.city?.dispose();
+    this.disposeAutodromeWorld();
     disposeObjectTree(this.scene, true);
     this.scene.clear();
     this.envRenderTarget?.dispose();
@@ -1716,21 +2521,51 @@ export class YhqMasterGame {
     this.lastFrameMs = nowMs;
     const dt = Number.isFinite(rawDt) && rawDt > 0 ? Math.min(rawDt, 0.05) : 1 / 60;
 
-    if (this.screen === 'quiz' && this.quizAnswered && this.quizAutoResumeTimer > 0) {
-      this.quizAutoResumeTimer -= dt;
-      if (this.quizAutoResumeTimer <= 0) this.closeQuizModal();
+    if (this.screen === 'quiz') {
+      if (this.pravaTimerSec !== null && this.pravaTimerSec > 0 && !this.quizAnswered) {
+        const prevSec = Math.ceil(this.pravaTimerSec);
+        this.pravaTimerSec = Math.max(0, this.pravaTimerSec - dt);
+        const curSec = Math.ceil(this.pravaTimerSec);
+        if (curSec !== prevSec) {
+          this.hud.updateQuizTimer(this.pravaTimerSec);
+        }
+        if (this.pravaTimerSec <= 0) {
+          this.hud.showViolation('Imtihon vaqti (25 daqiqa) tugadi!', 0);
+          this.finishLevel(false);
+        }
+      }
+      if (this.quizAnswered && this.quizAutoResumeTimer > 0) {
+        this.quizAutoResumeTimer -= dt;
+        if (this.quizAutoResumeTimer <= 0) this.closeQuizModal();
+      }
     }
 
     if (!this.paused) this.stepSimulation(dt);
     this.renderSceneWithMirror();
 
-    if (this.save.showFps) {
+    // Rolling FPS monitor for HUD badge AND Auto-Performance quality governor
+    if (this.save.showFps || this.save.graphicsQuality === 'auto') {
       this.fpsFrames++;
       this.fpsAccum += dt;
-      if (this.fpsAccum >= 0.25) {
+      if (this.fpsAccum >= 0.5) {
         const fps = this.fpsFrames / this.fpsAccum;
-        const calls = this.renderer.info.render.calls;
-        this.hud.updateFpsBadge(fps, calls, true);
+        if (this.save.showFps) {
+          const calls = this.renderer.info.render.calls;
+          this.hud.updateFpsBadge(fps, calls, true);
+        }
+        if (this.save.graphicsQuality === 'auto' && this.screen === 'playing') {
+          if (fps < 42 && this.autoPerfTier < 2) {
+            this.lowFpsStreak++;
+            if (this.lowFpsStreak >= 4) {
+              this.autoPerfTier++;
+              this.lowFpsStreak = 0;
+              applyRendererQuality(this.renderer, 'auto', this.autoPerfTier);
+              this.weatherFx.setQuality(this.autoPerfTier >= 2 ? 'low' : 'medium');
+            }
+          } else if (fps >= 54) {
+            this.lowFpsStreak = 0;
+          }
+        }
         this.fpsFrames = 0;
         this.fpsAccum = 0;
       }
@@ -1740,9 +2575,16 @@ export class YhqMasterGame {
   private syncWindowState(): void {
     if (!window.game) return;
     const s = window.game.state;
-    const p = this.player?.root.position;
+    const isPed = this.avatarMode === 'pedestrian' && this.playerPed;
+    const p = isPed ? this.playerPed!.root.position : this.player?.root.position;
     s.screen = this.screen === 'summary' ? 'gameover' : this.screen;
     s.mode = this.gameMode;
+    s.avatarMode = this.avatarMode;
+    s.levelMode = this.currentLevel.levelMode ?? 'driver';
+    s.vestOn = this.playerPed?.vestOn ?? false;
+    s.lookedLeft = this.pedRules.lookedLeft;
+    s.lookedRight = this.pedRules.lookedRight;
+    s.nearEnterCar = this.pedRules.nearEnterCar;
     s.levelId = this.currentLevel.id;
     s.chapter = this.currentLevel.chapter;
     s.score = Math.round(this.score);
@@ -1822,6 +2664,7 @@ export class YhqMasterGame {
       },
       startLevel: (id: number) => this.startLevel(id),
       startFreeRoam: () => this.startFreeRoam(),
+      startAutodrome: (ex?: AutodromeExerciseId | 'all') => this.startAutodrome(ex ?? 'all'),
       teleportToFinish: () => {
         if (!this.player || !this.city) return;
         for (const cp of this.city.checkpoints) {

@@ -176,6 +176,13 @@ export class PedestrianManager {
       const halfSpan = a.crosswalk.roadWidth / 2 + 1.35;
       const distToCrosswalk = Math.hypot(playerPos.x - a.crosswalk.x, playerPos.z - a.crosswalk.z);
 
+      // 160m Distance Culling: hide & pause distant pedestrians to lock 60 FPS
+      if (distToCrosswalk > 160) {
+        a.root.visible = false;
+        continue;
+      }
+      a.root.visible = true;
+
       // Check linked traffic light if configured
       let lightForbidsCrossing = false;
       if (a.crosswalk.linkedLightId) {

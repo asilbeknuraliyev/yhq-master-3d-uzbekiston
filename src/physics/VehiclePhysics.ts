@@ -50,6 +50,9 @@ export interface VehicleStepContext {
   isSnow: boolean;
   isOffRoad: boolean;
   outOfFuel: boolean;
+  groundElevation?: number;
+  slopePitch?: number;
+  slopeGravityAlongCar?: number;
 }
 
 // Strict ~25 km/h reverse limit (25 / 3.6 = 6.944 m/s)
@@ -240,6 +243,16 @@ export class VehiclePhysics {
       s.speed -= Math.sign(s.speed) * Math.min(excess, 12.0 * dt);
     }
 
+    // Slope gravity on Estakada incline (causes realistic rollback if brake/handbrake released without gas)
+    if (ctx.slopeGravityAlongCar && !input.handbrake && !braking) {
+      s.speed = clampFinite(
+        s.speed + ctx.slopeGravityAlongCar * dt,
+        maxReverse,
+        maxForward,
+        0
+      );
+    }
+
     s.isBraking = braking;
     s.isHardBraking = braking && Math.abs(s.speed) > 8.5 && (input.handbrake || (input.brake && !isSnow));
 
@@ -328,16 +341,18 @@ export class VehiclePhysics {
     if (Math.abs(s.slideVx) < 0.01) s.slideVx = 0;
     if (Math.abs(s.slideVz) < 0.01) s.slideVz = 0;
 
-    // 5. Grounded Elevation & Subtle Suspension Pitch/Roll (NEVER launches, NEVER flips!)
-    const targetY = isOffRoad ? SIDEWALK_HEIGHT : 0.0;
-    const elevAlpha = 1 - Math.exp(-14 * dt);
-    s.y = clampFinite(s.y + (targetY - s.y) * elevAlpha, 0.0, SIDEWALK_HEIGHT, 0.0);
+    // 5. Grounded Elevation & Subtle Suspension Pitch/Roll (supports smooth Estakada ramps!)
+    const targetY =
+      ctx.groundElevation !== undefined ? ctx.groundElevation : isOffRoad ? SIDEWALK_HEIGHT : 0.0;
+    const elevAlpha = 1 - Math.exp(-16 * dt);
+    s.y = clampFinite(s.y + (targetY - s.y) * elevAlpha, 0.0, 4.5, 0.0);
 
     const longAccel = clampFinite((s.speed - this.prevSpeed) / dt, -26, 20, 0);
     this.prevSpeed = s.speed;
 
-    // Positive rotation.x tilts nose UP (acceleration squat), negative dips nose DOWN (braking dive)
-    const targetPitch = THREE.MathUtils.clamp(longAccel * 0.0028, -0.048, 0.036);
+    // Positive rotation.x tilts nose UP (acceleration squat / climbing ramp), negative dips nose DOWN
+    const baseSlopePitch = clampFinite(ctx.slopePitch ?? 0, -0.35, 0.35, 0);
+    const targetPitch = baseSlopePitch + THREE.MathUtils.clamp(longAccel * 0.0028, -0.048, 0.036);
     const latForce = clampFinite(s.speed * s.steerAngle, -14, 14, 0);
     const targetRoll = THREE.MathUtils.clamp(-latForce * 0.0058, -0.062, 0.062);
 

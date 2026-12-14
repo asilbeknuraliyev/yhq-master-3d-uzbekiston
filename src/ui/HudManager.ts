@@ -1,5 +1,7 @@
 import {
   ACHIEVEMENTS,
+  ActiveAvatarMode,
+  AutodromeExerciseId,
   CAR_COLORS,
   CAR_MODELS,
   CameraMode,
@@ -9,9 +11,12 @@ import {
   GearState,
   GraphicsQuality,
   LevelConfig,
+  LevelMode,
   PAINT_FINISHES,
   PaintFinishId,
+  PedCameraMode,
   QuizQuestion,
+  QuizTopic,
   RIM_STYLES,
   RimStyleId,
   SaveData,
@@ -25,6 +30,8 @@ import {
   WeatherMode,
 } from '../types';
 import { CHAPTERS, LEVELS } from '../levels';
+import { AUTODROME_EXERCISES } from '../world/AutodromeBuilder';
+import { AutodromeHudSnapshot } from '../physics/AutodromeEngine';
 import {
   ALL_SIGN_TYPES,
   ROAD_MARKINGS,
@@ -40,9 +47,24 @@ import {
   TrafficLightRuntime,
 } from '../world/CityBuilder';
 
+const PRAVA_TOPICS: Array<{ id: QuizTopic; nameUz: string; icon: string }> = [
+  { id: 'signs', nameUz: 'Yo‘l belgilari va chiziqlar', icon: '🛑' },
+  { id: 'intersections', nameUz: 'Chorrahalar va imtiyoz', icon: '🔀' },
+  { id: 'lights_officer', nameUz: 'Svetofor va YPX xodimi', icon: '🚦' },
+  { id: 'speed_overtaking', nameUz: 'Tezlik, quvib o‘tish va to‘xtash', icon: '⚡' },
+  { id: 'pedestrians', nameUz: 'Piyodalar va xavfsizlik', icon: '🚶' },
+  { id: 'first_aid_tech', nameUz: 'Birinchi yordam va texnika', icon: '🩺' },
+];
+
 export interface HudCallbacks {
   onStartPlay: () => void;
-  onStartQuickExam: () => void;
+  onOpenPrava: () => void;
+  onStartPravaOfficial: () => void;
+  onStartPravaTicket: (ticketNum: number) => void;
+  onStartPravaTopic: (topic: QuizTopic) => void;
+  onStartPravaMistakes: () => void;
+  onStartAutodrome: (exercise: AutodromeExerciseId | 'all') => void;
+  onExitQuiz: () => void;
   onStartFreeRoam: () => void;
   onSelectLevel: (levelId: number) => void;
   onOpenLevels: () => void;
@@ -80,6 +102,10 @@ export interface HudCallbacks {
   onQuizAnswer: (optionIndex: number) => void;
   onQuizContinue: () => void;
   onTouchInput: (key: 'gas' | 'brake' | 'left' | 'right' | 'handbrake' | 'horn', down: boolean) => void;
+  onPedLook: (dir: 'left' | 'right') => void;
+  onToggleVest: () => void;
+  onEnterCar: () => void;
+  onPedTouchInput: (key: 'forward' | 'backward' | 'left' | 'right' | 'run', down: boolean) => void;
 }
 
 type GarageTab = 'cars' | 'paint' | 'details';
@@ -93,6 +119,7 @@ export class HudManager {
   private levelsOverlay!: HTMLElement;
   private garageOverlay!: HTMLElement;
   private encyclopediaOverlay!: HTMLElement;
+  private pravaOverlay!: HTMLElement;
   private licenseOverlay!: HTMLElement;
   private achievementsOverlay!: HTMLElement;
   private settingsOverlay!: HTMLElement;
@@ -100,6 +127,19 @@ export class HudManager {
   private pauseOverlay!: HTMLElement;
   private quizOverlay!: HTMLElement;
   private summaryOverlay!: HTMLElement;
+
+  private pravaTab: 'theory' | 'autodrome' = 'theory';
+  private pravaBodyEl!: HTMLElement;
+  private pravaTabsEl!: HTMLElement;
+  private autodromeHudPanelEl!: HTMLElement;
+  private autodromePillsEl!: HTMLElement;
+  private autodromeTitleEl!: HTMLElement;
+  private autodromeHintEl!: HTMLElement;
+  private autodromeFillEl!: HTMLElement;
+  private autodromeStatsEl!: HTMLElement;
+  private quizTimerPillEl!: HTMLElement;
+  private quizMistakesPillEl!: HTMLElement;
+  private quizFailBannerEl!: HTMLElement;
 
   // Dynamic HUD nodes
   private titleCoinsEl!: HTMLElement;
@@ -124,6 +164,8 @@ export class HudManager {
   private encSearchQuery = '';
 
   private selectedChapterTab = 1;
+  private selectedModeFilter: 'all' | LevelMode = 'all';
+  private levelModeTabsEl!: HTMLElement;
   private chapterTabsEl!: HTMLElement;
   private chapterSubtitleEl!: HTMLElement;
   private testModeBtn!: HTMLButtonElement;
@@ -137,8 +179,18 @@ export class HudManager {
   private settingsVolSlider!: HTMLInputElement;
   private settingsVolLabel!: HTMLElement;
   private touchControlsEl!: HTMLElement;
+  private pedTouchControlsEl!: HTMLElement;
+  private carDashClusterEl!: HTMLElement;
+  private pedDashClusterEl!: HTMLElement;
+  private pedPaceEl!: HTMLElement;
+  private pedLookLeftBtn!: HTMLButtonElement;
+  private pedLookRightBtn!: HTMLButtonElement;
+  private pedVestBtn!: HTMLButtonElement;
+  private pedEnterCarBtn!: HTMLButtonElement;
+  private enterCarBannerEl!: HTMLElement;
   private fpsPillEl!: HTMLElement;
   private gearBtns: HTMLButtonElement[] = [];
+  private prevAvatarMode: ActiveAvatarMode | '' = '';
 
   private hudLevelTitle!: HTMLElement;
   private hudObjective!: HTMLElement;
@@ -233,12 +285,12 @@ export class HudManager {
             <div class="title-badge">O‘ZBEKISTON YHQ SIMULYATORI</div>
             <div class="title-pills-right">
               <div class="coin-pill xp-pill" id="title-xp">⚡ 0 XP</div>
-              <div class="coin-pill" id="title-stars">★ 0/150</div>
+              <div class="coin-pill" id="title-stars">★ 0/240</div>
               <div class="coin-pill" id="title-coins">🪙 50</div>
             </div>
           </div>
           <h1 class="game-title">YHQ MASTER 3D</h1>
-          <p class="game-subtitle">50 bosqichli O‘zbekiston YHQ karyerasi: barcha 7 guruh belgilari, 3D Salon, P-R-N-D uzatma, 3D Shourum va PRAVA imtihoni!</p>
+          <p class="game-subtitle">80 bosqichli O‘zbekiston YHQ simulyatori: Piyodalar (1–10), Haydovchilik (11–80), Rasmiy YHXX Nazariy Testi (164 savol) va 3D Avtodrom!</p>
 
           <div class="weather-bar" id="title-weather-bar">
             <button class="weather-pill" data-weather="sunny">☀ Quyosh</button>
@@ -249,8 +301,12 @@ export class HudManager {
           </div>
 
           <div class="title-actions">
-            <button id="btn-start" class="btn btn-primary btn-hero-cta" aria-label="Start">▶ O‘yinni Boshlash (50 Bosqich)</button>
+            <button id="btn-start" class="btn btn-primary btn-hero-cta" aria-label="Start">▶ O‘yinni Boshlash (80 Bosqich)</button>
             <div class="title-feature-grid">
+              <button id="btn-prava" class="btn btn-feature btn-feature-accent">
+                <span class="feat-icon">🪪</span>
+                <span class="feat-text"><strong>Prava Imtihoni</strong><small>Nazariy + 3D Avtodrom</small></span>
+              </button>
               <button id="btn-garage" class="btn btn-feature">
                 <span class="feat-icon">🏎</span>
                 <span class="feat-text"><strong>Garaj</strong><small>8 ta 3D avto</small></span>
@@ -259,20 +315,16 @@ export class HudManager {
                 <span class="feat-icon">📘</span>
                 <span class="feat-text"><strong>YHQ Ensiklopediyasi</strong><small>79 ta rasmiy belgi</small></span>
               </button>
-              <button id="btn-quick-exam" class="btn btn-feature btn-feature-accent">
-                <span class="feat-icon">📝</span>
-                <span class="feat-text"><strong>YHQ Imtihon Testi</strong><small>20 savol • Prava</small></span>
-              </button>
               <button id="btn-settings" class="btn btn-feature">
                 <span class="feat-icon">⚙</span>
-                <span class="feat-text"><strong>Sozlamalar</strong><small>Grafika • FPS</small></span>
+                <span class="feat-text"><strong>Sozlamalar</strong><small>Avto 60 FPS • Boshqaruv</small></span>
               </button>
             </div>
             <div class="title-secondary-row title-quad-row">
-              <button id="btn-levels" class="btn btn-secondary">🗺 Bosqichlar</button>
+              <button id="btn-levels" class="btn btn-secondary">🗺 80 Bosqich</button>
               <button id="btn-freeroam" class="btn btn-secondary">🌆 Erkin Yurish</button>
               <button id="btn-achievements" class="btn btn-secondary">🏆 Yutuqlar</button>
-              <button id="btn-license" class="btn btn-secondary">🪪 Prava</button>
+              <button id="btn-license" class="btn btn-secondary">🏅 Guvohnoma</button>
             </div>
           </div>
 
@@ -298,21 +350,37 @@ export class HudManager {
         </div>
       </div>
 
-      <!-- LEVEL SELECT (5 CHAPTERS x 10 LEVELS + TEST MODE TOGGLE) -->
+      <!-- LEVEL SELECT (7 CHAPTERS, 80 LEVELS + MODE FILTER + TEST MODE TOGGLE) -->
       <div id="screen-levels" class="overlay screen-modal hidden">
         <div class="modal-panel modal-wide glass-card">
           <div class="modal-header">
             <div>
-              <h2>Karyera Bosqichlari (1–50)</h2>
+              <h2>Karyera Bosqichlari (1–80)</h2>
               <div id="chapter-subtitle" class="chapter-subtitle"></div>
             </div>
             <div class="levels-header-actions">
-              <button id="btn-test-mode" class="btn btn-test-mode">🔒 Barcha 50 bosqichni ochish (Test)</button>
+              <button id="btn-test-mode" class="btn btn-test-mode">🔒 Barcha 80 bosqichni ochish (Test)</button>
               <button id="btn-levels-back" class="btn btn-ghost">Orqaga</button>
             </div>
           </div>
+          <div id="level-mode-tabs" class="mode-filter-bar"></div>
           <div id="chapter-tabs" class="chapter-tabs"></div>
           <div id="levels-grid" class="levels-grid"></div>
+        </div>
+      </div>
+
+      <!-- OFFICIAL UZBEKISTAN "PRAVA" EXAM SUITE (NAZARIY + 3D AVTODROM) -->
+      <div id="screen-prava" class="overlay screen-modal hidden">
+        <div class="modal-panel modal-wide prava-hub-panel glass-card">
+          <div class="modal-header">
+            <div>
+              <div class="title-badge">O‘ZBEKISTON YHXX (GAI) IMTIHON TIZIMI</div>
+              <h2>Pravaga Tayyorlanish va Rasmiy Imtihon</h2>
+            </div>
+            <button id="btn-prava-back" class="btn btn-ghost">Orqaga</button>
+          </div>
+          <div id="prava-tabs" class="prava-tabs"></div>
+          <div id="prava-body" class="prava-body-scroll"></div>
         </div>
       </div>
 
@@ -389,9 +457,9 @@ export class HudManager {
             <div class="settings-row">
               <div>
                 <div class="settings-label">Grafika sifati (FPS optimizatsiya)</div>
-                <div class="settings-desc">Past (60 FPS maksimal), O‘rta (tavsiya) yoki Yuqori</div>
+                <div class="settings-desc">Avto (60 FPS nazorat), Past, O‘rta yoki Yuqori</div>
               </div>
-              <button id="btn-settings-quality" class="btn btn-test-mode">O‘rta</button>
+              <button id="btn-settings-quality" class="btn btn-test-mode">Avto (60 FPS)</button>
             </div>
             <div class="settings-row">
               <div>
@@ -437,8 +505,8 @@ export class HudManager {
             </div>
             <div class="settings-row">
               <div>
-                <div class="settings-label">Barcha 50 bosqichni ochish (Test)</div>
-                <div class="settings-desc">Istalgan bosqich va barcha 8 avtomobilni darhol sinash</div>
+                <div class="settings-label">Barcha 80 bosqichni ochish (Test)</div>
+                <div class="settings-desc">Istalgan piyoda, aralash, haydovchi bosqichi va barcha 8 avtomobilni darhol sinash</div>
               </div>
               <button id="btn-settings-test" class="btn btn-test-mode">O‘chiq</button>
             </div>
@@ -507,6 +575,20 @@ export class HudManager {
         <!-- YPX Officer Gesture Hint -->
         <div id="officer-banner" class="officer-banner hidden"></div>
 
+        <!-- Hybrid Enter-Car Prompt Banner -->
+        <div id="enter-car-banner" class="enter-car-banner hidden">🚗 Avtomobilga o‘tirish uchun <strong>[F]</strong> tugmasini bosing!</div>
+
+        <!-- 3D Autodrome Live Exercise Panel -->
+        <div id="autodrome-hud-panel" class="autodrome-hud-panel glass-card hidden">
+          <div class="autodrome-hud-top">
+            <div id="autodrome-hud-title" class="autodrome-hud-title">1/5 Estakada</div>
+            <div id="autodrome-hud-stats" class="autodrome-hud-stats">Ball: 100 • Konuslar: 0</div>
+          </div>
+          <div id="autodrome-hud-pills" class="autodrome-hud-pills"></div>
+          <div id="autodrome-hud-hint" class="autodrome-hud-hint">Tepalikka chiqing va sariq chiziqda to‘xtang</div>
+          <div class="autodrome-bar-track"><div id="autodrome-hud-fill" class="autodrome-bar-fill"></div></div>
+        </div>
+
         <!-- Top-Center Sleek Toast -->
         <div id="toast-banner" class="toast-banner hidden"></div>
 
@@ -534,7 +616,7 @@ export class HudManager {
             <div class="minimap-legend" id="minimap-legend">● Marra</div>
           </div>
 
-          <div class="dash-cluster glass-card">
+          <div id="car-dash-cluster" class="dash-cluster glass-card">
             <div class="dash-systems">
               <button id="hud-btn-belt" class="sys-chip warn" title="Xavfsizlik kamari (B)">🔒 Kamar</button>
               <button id="hud-btn-lights" class="sys-chip" title="Faralar (L)">💡 Fara</button>
@@ -563,9 +645,25 @@ export class HudManager {
               </div>
             </div>
           </div>
+
+          <!-- Sleek Pedestrian Status Panel (shown automatically in Pedestrian Mode) -->
+          <div id="ped-dash-cluster" class="dash-cluster ped-dash-cluster glass-card hidden">
+            <div class="ped-dash-head">
+              <span class="ped-mode-tag">🚶 PIYODA REJIMI</span>
+              <span id="ped-pace-pill" class="ped-pace-pill">Turibdi</span>
+            </div>
+            <div class="ped-look-row">
+              <button id="hud-ped-look-l" class="ped-check-btn" title="Chapga qarash (Q)">◀ Q Chapga</button>
+              <button id="hud-ped-look-r" class="ped-check-btn" title="O‘ngga qarash (E)">O‘ngga E ▶</button>
+            </div>
+            <div class="ped-actions-row">
+              <button id="hud-ped-vest" class="sys-chip" title="Nur qaytaruvchi jilet (V)">🦺 Jilet (V)</button>
+              <button id="hud-ped-enter-car" class="btn btn-primary ped-enter-btn hidden">🚗 O‘tirish (F)</button>
+            </div>
+          </div>
         </div>
 
-        <!-- Touch Controls -->
+        <!-- Car Touch Controls -->
         <div id="touch-controls" class="touch-controls">
           <div class="touch-left-pad">
             <button class="touch-btn" data-touch="left">◀</button>
@@ -583,15 +681,42 @@ export class HudManager {
             <button class="touch-btn touch-gas" data-touch="gas">GAZ</button>
           </div>
         </div>
+
+        <!-- Pedestrian Touch Controls (shown on touch devices during Pedestrian Mode) -->
+        <div id="ped-touch-controls" class="touch-controls ped-touch-controls hidden">
+          <div class="ped-dpad">
+            <button class="touch-btn ped-d-up" data-ped-touch="forward">▲</button>
+            <div class="ped-dpad-mid">
+              <button class="touch-btn" data-ped-touch="left">◀</button>
+              <button class="touch-btn" data-ped-touch="backward">▼</button>
+              <button class="touch-btn" data-ped-touch="right">▶</button>
+            </div>
+          </div>
+          <div class="touch-mid-pad">
+            <button class="touch-pill" id="touch-ped-look-l">👁 Q</button>
+            <button class="touch-pill" id="touch-ped-look-r">E 👁</button>
+            <button class="touch-pill" id="touch-ped-vest">🦺 V</button>
+            <button class="touch-pill" id="touch-ped-enter">🚗 F</button>
+          </div>
+          <div class="touch-right-pad">
+            <button class="touch-btn touch-gas" data-ped-touch="run">YUGURISH</button>
+          </div>
+        </div>
       </div>
 
-      <!-- YHQ QUIZ MODAL -->
+      <!-- YHQ QUIZ / OFFICIAL PRAVA THEORY EXAM MODAL -->
       <div id="screen-quiz" class="overlay screen-modal hidden">
         <div class="modal-panel modal-quiz glass-card">
           <div class="quiz-header">
             <div id="quiz-badge" class="title-badge quiz-badge">YHQ SAVOL NUQTASI</div>
-            <div id="quiz-reward-hint" class="quiz-reward-hint">+50 ball • +20 tanga</div>
+            <div class="quiz-header-meta">
+              <div id="quiz-timer-pill" class="quiz-meta-pill hidden">⏱ 25:00</div>
+              <div id="quiz-mistakes-pill" class="quiz-meta-pill hidden">Xatolar: 0/2</div>
+              <div id="quiz-reward-hint" class="quiz-reward-hint">+50 ball • +20 tanga</div>
+              <button id="btn-quiz-exit" class="btn btn-ghost btn-quiz-exit hidden">Chiqish</button>
+            </div>
           </div>
+          <div id="quiz-fail-banner" class="quiz-fail-banner hidden"></div>
           <div id="quiz-sign-wrap" class="quiz-sign-wrap">
             <img id="quiz-sign-img" class="quiz-sign-img" alt="Yo'l belgisi" />
           </div>
@@ -609,7 +734,7 @@ export class HudManager {
           <div class="modal-stack">
             <button id="btn-resume" class="btn btn-primary">Davom etish</button>
             <button id="btn-pause-restart" class="btn btn-secondary">Qayta urinish</button>
-            <button id="btn-pause-levels" class="btn btn-secondary">Bosqichlar (1–50)</button>
+            <button id="btn-pause-levels" class="btn btn-secondary">Bosqichlar (1–80)</button>
             <button id="btn-pause-settings" class="btn btn-secondary">⚙ Sozlamalar</button>
             <button id="btn-pause-menu" class="btn btn-ghost">Bosh menyu</button>
           </div>
@@ -647,6 +772,7 @@ export class HudManager {
     this.levelsOverlay = this.root.querySelector('#screen-levels')!;
     this.garageOverlay = this.root.querySelector('#screen-garage')!;
     this.encyclopediaOverlay = this.root.querySelector('#screen-encyclopedia')!;
+    this.pravaOverlay = this.root.querySelector('#screen-prava')!;
     this.licenseOverlay = this.root.querySelector('#screen-license')!;
     this.achievementsOverlay = this.root.querySelector('#screen-achievements')!;
     this.settingsOverlay = this.root.querySelector('#screen-settings')!;
@@ -654,6 +780,18 @@ export class HudManager {
     this.pauseOverlay = this.root.querySelector('#screen-pause')!;
     this.quizOverlay = this.root.querySelector('#screen-quiz')!;
     this.summaryOverlay = this.root.querySelector('#screen-summary')!;
+
+    this.pravaTabsEl = this.root.querySelector('#prava-tabs')!;
+    this.pravaBodyEl = this.root.querySelector('#prava-body')!;
+    this.autodromeHudPanelEl = this.root.querySelector('#autodrome-hud-panel')!;
+    this.autodromePillsEl = this.root.querySelector('#autodrome-hud-pills')!;
+    this.autodromeTitleEl = this.root.querySelector('#autodrome-hud-title')!;
+    this.autodromeHintEl = this.root.querySelector('#autodrome-hud-hint')!;
+    this.autodromeFillEl = this.root.querySelector('#autodrome-hud-fill')!;
+    this.autodromeStatsEl = this.root.querySelector('#autodrome-hud-stats')!;
+    this.quizTimerPillEl = this.root.querySelector('#quiz-timer-pill')!;
+    this.quizMistakesPillEl = this.root.querySelector('#quiz-mistakes-pill')!;
+    this.quizFailBannerEl = this.root.querySelector('#quiz-fail-banner')!;
 
     this.titleCoinsEl = this.root.querySelector('#title-coins')!;
     this.titleStarsEl = this.root.querySelector('#title-stars')!;
@@ -677,6 +815,7 @@ export class HudManager {
     this.encDetailTitle = this.root.querySelector('#enc-detail-title')!;
     this.encDetailRule = this.root.querySelector('#enc-detail-rule')!;
 
+    this.levelModeTabsEl = this.root.querySelector('#level-mode-tabs')!;
     this.chapterTabsEl = this.root.querySelector('#chapter-tabs')!;
     this.chapterSubtitleEl = this.root.querySelector('#chapter-subtitle')!;
     this.testModeBtn = this.root.querySelector('#btn-test-mode')!;
@@ -690,6 +829,15 @@ export class HudManager {
     this.settingsVolSlider = this.root.querySelector('#settings-vol-slider')!;
     this.settingsVolLabel = this.root.querySelector('#settings-vol-label')!;
     this.touchControlsEl = this.root.querySelector('#touch-controls')!;
+    this.pedTouchControlsEl = this.root.querySelector('#ped-touch-controls')!;
+    this.carDashClusterEl = this.root.querySelector('#car-dash-cluster')!;
+    this.pedDashClusterEl = this.root.querySelector('#ped-dash-cluster')!;
+    this.pedPaceEl = this.root.querySelector('#ped-pace-pill')!;
+    this.pedLookLeftBtn = this.root.querySelector('#hud-ped-look-l')!;
+    this.pedLookRightBtn = this.root.querySelector('#hud-ped-look-r')!;
+    this.pedVestBtn = this.root.querySelector('#hud-ped-vest')!;
+    this.pedEnterCarBtn = this.root.querySelector('#hud-ped-enter-car')!;
+    this.enterCarBannerEl = this.root.querySelector('#enter-car-banner')!;
     this.fpsPillEl = this.root.querySelector('#hud-fps-pill')!;
 
     this.hudLevelTitle = this.root.querySelector('#hud-level-title')!;
@@ -750,7 +898,9 @@ export class HudManager {
 
     // Wire buttons
     this.root.querySelector('#btn-start')!.addEventListener('click', () => this.cb.onStartPlay());
-    this.root.querySelector('#btn-quick-exam')!.addEventListener('click', () => this.cb.onStartQuickExam());
+    this.root.querySelector('#btn-prava')!.addEventListener('click', () => this.cb.onOpenPrava());
+    this.root.querySelector('#btn-prava-back')!.addEventListener('click', () => this.cb.onBackToTitle());
+    this.root.querySelector('#btn-quiz-exit')!.addEventListener('click', () => this.cb.onExitQuiz());
     this.root.querySelector('#btn-freeroam')!.addEventListener('click', () => this.cb.onStartFreeRoam());
     this.root.querySelector('#btn-levels')!.addEventListener('click', () => this.cb.onOpenLevels());
     this.root.querySelector('#btn-encyclopedia')!.addEventListener('click', () => this.cb.onOpenEncyclopedia());
@@ -787,6 +937,35 @@ export class HudManager {
     this.hudWipersBtn.addEventListener('click', () => this.cb.onToggleWipers());
     this.hudHazardBtn.addEventListener('click', () => this.cb.onToggleHazard());
     this.hudBeltBtn.addEventListener('click', () => this.cb.onToggleSeatbelt());
+    this.pedLookLeftBtn.addEventListener('click', () => this.cb.onPedLook('left'));
+    this.pedLookRightBtn.addEventListener('click', () => this.cb.onPedLook('right'));
+    this.pedVestBtn.addEventListener('click', () => this.cb.onToggleVest());
+    this.pedEnterCarBtn.addEventListener('click', () => this.cb.onEnterCar());
+    this.root.querySelector('#touch-ped-look-l')!.addEventListener('click', () => this.cb.onPedLook('left'));
+    this.root.querySelector('#touch-ped-look-r')!.addEventListener('click', () => this.cb.onPedLook('right'));
+    this.root.querySelector('#touch-ped-vest')!.addEventListener('click', () => this.cb.onToggleVest());
+    this.root.querySelector('#touch-ped-enter')!.addEventListener('click', () => this.cb.onEnterCar());
+
+    const bindPedTouch = (el: Element, key: 'forward' | 'backward' | 'left' | 'right' | 'run') => {
+      const onDown = (e: Event) => {
+        e.preventDefault();
+        el.classList.add('active');
+        this.cb.onPedTouchInput(key, true);
+      };
+      const onUp = (e: Event) => {
+        e.preventDefault();
+        el.classList.remove('active');
+        this.cb.onPedTouchInput(key, false);
+      };
+      el.addEventListener('pointerdown', onDown);
+      el.addEventListener('pointerup', onUp);
+      el.addEventListener('pointercancel', onUp);
+      el.addEventListener('pointerleave', onUp);
+    };
+    this.root.querySelectorAll('[data-ped-touch]').forEach((el) => {
+      const k = (el as HTMLElement).dataset.pedTouch as 'forward' | 'backward' | 'left' | 'right' | 'run';
+      if (k) bindPedTouch(el, k);
+    });
     this.hudSigLeft.addEventListener('click', () => this.cb.onToggleSignal('left'));
     this.hudSigRight.addEventListener('click', () => this.cb.onToggleSignal('right'));
     this.root.querySelector('#touch-sig-l')!.addEventListener('click', () => this.cb.onToggleSignal('left'));
@@ -854,19 +1033,20 @@ export class HudManager {
     this.levelsOverlay.classList.toggle('hidden', screen !== 'levels');
     this.garageOverlay.classList.toggle('hidden', screen !== 'garage');
     this.encyclopediaOverlay.classList.toggle('hidden', screen !== 'encyclopedia');
+    this.pravaOverlay.classList.toggle('hidden', screen !== 'prava');
     this.licenseOverlay.classList.toggle('hidden', screen !== 'license');
     this.achievementsOverlay.classList.toggle('hidden', screen !== 'achievements');
     this.settingsOverlay.classList.toggle('hidden', screen !== 'settings');
     this.hudOverlay.classList.toggle(
       'hidden',
-      screen !== 'playing' && screen !== 'paused' && screen !== 'quiz'
+      screen !== 'playing' && screen !== 'paused'
     );
     this.pauseOverlay.classList.toggle('hidden', screen !== 'paused');
     this.quizOverlay.classList.toggle('hidden', screen !== 'quiz');
     this.summaryOverlay.classList.toggle('hidden', screen !== 'summary');
 
     this.titleCoinsEl.textContent = `🪙 ${save.coins}`;
-    this.titleStarsEl.textContent = `★ ${this.getTotalStars(save)}/150`;
+    this.titleStarsEl.textContent = `★ ${this.getTotalStars(save)}/${LEVELS.length * 3}`;
     this.titleXpEl.textContent = `⚡ ${save.xp} XP`;
     this.updateWeatherPills(save.weather);
     this.renderDailyQuests(save);
@@ -874,9 +1054,150 @@ export class HudManager {
     if (screen === 'levels') this.renderLevels(save);
     if (screen === 'garage') this.renderGarage(save);
     if (screen === 'encyclopedia') this.renderEncyclopedia();
+    if (screen === 'prava') this.renderPravaHub(save);
     if (screen === 'license') this.renderLicense(save);
     if (screen === 'achievements') this.renderAchievements(save);
     if (screen === 'settings') this.renderSettings(save);
+  }
+
+  public renderPravaHub(save: SaveData): void {
+    this.pravaTabsEl.innerHTML = '';
+    const tabs: Array<{ id: 'theory' | 'autodrome'; label: string }> = [
+      {
+        id: 'theory',
+        label: `📝 Nazariy Imtihon (164 savol) ${save.theoryExamPassed ? '✓' : ''}`,
+      },
+      {
+        id: 'autodrome',
+        label: `🚗 3D Amaliy Imtihon — AVTODROM ${save.autodromePassed ? '✓' : ''}`,
+      },
+    ];
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.className = `chapter-tab prava-main-tab ${this.pravaTab === t.id ? 'active' : ''}`;
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => {
+        this.pravaTab = t.id;
+        this.renderPravaHub(save);
+      });
+      this.pravaTabsEl.appendChild(btn);
+    }
+
+    this.pravaBodyEl.innerHTML = '';
+
+    if (this.pravaTab === 'theory') {
+      const wrongCount = save.wrongQuizIds.length;
+      const ticketBtns = Array.from({ length: 10 }, (_, i) => {
+        const num = i + 1;
+        const passed = save.passedTickets.includes(num);
+        return `<button class="prava-ticket-btn ${passed ? 'passed' : ''}" data-ticket="${num}">
+          <span class="ticket-num">Bilet ${num}</span>
+          <span class="ticket-sub">${passed ? '✓ Topshirildi' : '20 savol'}</span>
+        </button>`;
+      }).join('');
+
+      const topicBtns = PRAVA_TOPICS.map(
+        (tp) => `<button class="prava-topic-btn" data-topic="${tp.id}">
+          <span class="topic-ico">${tp.icon}</span>
+          <span class="topic-name">${tp.nameUz}</span>
+        </button>`
+      ).join('');
+
+      this.pravaBodyEl.innerHTML = `
+        <div class="prava-hero-row">
+          <div class="prava-official-card">
+            <div class="prava-card-badge">${save.theoryExamPassed ? '✓ RASMIY IMTIHON TOPSHIRILGAN' : 'RASMIY YHXX STANDARTI'}</div>
+            <h3>Rasmiy Nazariy Imtihon (20 savol)</h3>
+            <p>Vaqt chegarasi: <strong>25 daqiqa</strong> • O‘tish sharti: kamida <strong>18/20</strong> to‘g‘ri javob (maksimal 2 ta xato). 3-xatoda imtihon to‘xtatiladi.</p>
+            <button id="btn-prava-official" class="btn btn-primary">▶ Rasmiy Imtihonni Boshlash</button>
+          </div>
+          <div class="prava-mistakes-card">
+            <div class="prava-card-badge ${wrongCount === 0 ? 'badge-ok' : 'badge-warn'}">XATOLAR USTIDA ISHLASH</div>
+            <h3>${wrongCount > 0 ? `${wrongCount} ta xato savol saqlangan` : 'Hozircha xato savollar yo‘q!'}</h3>
+            <p>Testlarda adashgan barcha savollaringiz avtomatik saqlanadi. To‘g‘ri yechilgach ro‘yxatdan o‘chiriladi.</p>
+            <button id="btn-prava-mistakes" class="btn btn-secondary" ${wrongCount === 0 ? 'disabled' : ''}>
+              ${wrongCount > 0 ? `🔁 Xatolarni Qayta Yechish (${wrongCount})` : '✓ Hammasi o‘zlashtirilgan'}
+            </button>
+          </div>
+        </div>
+
+        <div class="prava-section-title">📚 Biletlar bo‘yicha mashq (Bilet 1 – 10)</div>
+        <div class="prava-tickets-grid">${ticketBtns}</div>
+
+        <div class="prava-section-title">🎯 Mavzular bo‘yicha test</div>
+        <div class="prava-topics-grid">${topicBtns}</div>
+      `;
+
+      this.pravaBodyEl.querySelector('#btn-prava-official')?.addEventListener('click', () => {
+        this.cb.onStartPravaOfficial();
+      });
+      this.pravaBodyEl.querySelector('#btn-prava-mistakes')?.addEventListener('click', () => {
+        if (save.wrongQuizIds.length > 0) this.cb.onStartPravaMistakes();
+      });
+      this.pravaBodyEl.querySelectorAll<HTMLElement>('[data-ticket]').forEach((el) => {
+        el.addEventListener('click', () => {
+          this.cb.onStartPravaTicket(Number(el.dataset.ticket));
+        });
+      });
+      this.pravaBodyEl.querySelectorAll<HTMLElement>('[data-topic]').forEach((el) => {
+        el.addEventListener('click', () => {
+          this.cb.onStartPravaTopic(el.dataset.topic as QuizTopic);
+        });
+      });
+      return;
+    }
+
+    // Tab 2: 3D Practical Autodrome
+    const exCards = AUTODROME_EXERCISES.map((ex) => {
+      const done = save.autodromeCompletedExercises.includes(ex.id);
+      return `
+        <div class="autodrome-ex-card ${done ? 'done' : ''}">
+          <div class="autodrome-ex-head">
+            <span class="autodrome-ex-num">${ex.number}-MASHQ</span>
+            <span class="autodrome-ex-status">${done ? '✓ Topshirilgan' : 'O‘quv mashqi'}</span>
+          </div>
+          <h4>${ex.titleUz}</h4>
+          <p>${ex.instructionUz}</p>
+          <button class="btn btn-secondary autodrome-start-one" data-ex="${ex.id}">▶ Alohida Mashq Qilish</button>
+        </div>
+      `;
+    }).join('');
+
+    this.pravaBodyEl.innerHTML = `
+      <div class="prava-official-card autodrome-hero-card">
+        <div class="prava-card-badge">${save.autodromePassed ? '✓ AMALIY IMTIHON TOPSHIRILDI' : '3D AVTODROM POLIGONI'}</div>
+        <h3>To‘liq 3D Amaliy Imtihon (5 ta rasmiy mashq)</h3>
+        <p>Estakada (30 sm ortga siljimaslik), Parallel Parkovka, 90° Garajga orqa bilan kirish, Ilon Izi (Zmeyka) va Tor joyda qayrilib olish. Konuslarga tegmasdan barcha 5 mashqni yakunlang va <strong>O‘zbekiston PRAVA</strong> nishonini qo‘lga kiriting!</p>
+        <button id="btn-autodrome-full" class="btn btn-primary">🚗 To‘liq 3D Avtodrom Imtihonini Boshlash (5/5)</button>
+      </div>
+      <div class="prava-section-title">Alohida Avtodrom Mashqlari</div>
+      <div class="autodrome-ex-grid">${exCards}</div>
+    `;
+
+    this.pravaBodyEl.querySelector('#btn-autodrome-full')?.addEventListener('click', () => {
+      this.cb.onStartAutodrome('all');
+    });
+    this.pravaBodyEl.querySelectorAll<HTMLElement>('[data-ex]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.cb.onStartAutodrome(el.dataset.ex as AutodromeExerciseId);
+      });
+    });
+  }
+
+  public updateAutodromeHud(snap: AutodromeHudSnapshot | null): void {
+    this.autodromeHudPanelEl.classList.toggle('hidden', !snap);
+    if (!snap) return;
+    this.autodromeTitleEl.textContent = snap.isFullExam
+      ? `🚗 AVTODROM IMTIHONI • ${snap.activeExercise.number}/5: ${snap.activeExercise.titleUz}`
+      : `🚗 AVTODROM MASHQI: ${snap.activeExercise.titleUz}`;
+    this.autodromeStatsEl.textContent = `Ball: ${snap.score} • Urilgan konuslar: ${snap.conesHit}`;
+    this.autodromeHintEl.textContent = snap.stepHintUz;
+    this.autodromeFillEl.style.width = `${Math.max(4, Math.min(100, snap.progressPct))}%`;
+    this.autodromePillsEl.innerHTML = AUTODROME_EXERCISES.map((ex) => {
+      const done = snap.completedIds.includes(ex.id);
+      const active = snap.activeExercise.id === ex.id;
+      return `<span class="auto-pill ${done ? 'done' : active ? 'active' : ''}">${done ? '✓' : active ? '●' : ex.number} ${ex.shortUz}</span>`;
+    }).join('');
   }
 
   public renderDailyQuests(save: SaveData): void {
@@ -925,11 +1246,12 @@ export class HudManager {
 
   public renderSettings(save: SaveData): void {
     const qLabels: Record<GraphicsQuality, string> = {
+      auto: '🤖 Avto (60 FPS)',
       low: '⚡ Past (Maks. FPS)',
       medium: '✨ O‘rta (Tavsiya)',
       high: '💎 Yuqori',
     };
-    this.settingsQualityBtn.textContent = qLabels[save.graphicsQuality] ?? qLabels.medium;
+    this.settingsQualityBtn.textContent = qLabels[save.graphicsQuality] ?? qLabels.auto;
     this.settingsQualityBtn.classList.toggle('active', save.graphicsQuality !== 'low');
 
     this.settingsFpsBtn.textContent = save.showFps ? '✓ Yoniq' : 'O‘chiq';
@@ -939,6 +1261,7 @@ export class HudManager {
     this.settingsTouchBtn.textContent = save.forceTouchControls ? '📱 Har doim' : 'Avto';
     this.settingsTouchBtn.classList.toggle('active', save.forceTouchControls);
     this.touchControlsEl.classList.toggle('force-show', save.forceTouchControls);
+    this.pedTouchControlsEl.classList.toggle('force-show', save.forceTouchControls);
 
     this.settingsTransBtn.textContent =
       save.transmissionMode === 'realistic' ? '⚙ Realistik (P-R-N-D)' : '✨ Avtomat (Oson)';
@@ -964,14 +1287,17 @@ export class HudManager {
   public renderLicense(save: SaveData): void {
     const body = this.root.querySelector('#license-card-body')!;
     const totalStars = this.getTotalStars(save);
-    const hasPrava = (save.starsByLevel[50] ?? 0) > 0 || totalStars >= 140;
+    const hasPrava =
+      (save.theoryExamPassed && save.autodromePassed) ||
+      (save.starsByLevel[LEVELS.length] ?? 0) > 0 ||
+      totalStars >= 200;
     const rankUz = hasPrava
       ? 'YHQ Ustasi (PRAVA Egasi)'
-      : totalStars >= 100
+      : totalStars >= 130
         ? 'Professional haydovchi'
-        : totalStars >= 60
+        : totalStars >= 75
           ? 'Tajribali haydovchi'
-          : totalStars >= 25
+          : totalStars >= 30
             ? 'Shahar haydovchisi'
             : 'Yangi haydovchi';
 
@@ -986,12 +1312,13 @@ export class HudManager {
     const overallAcc = Math.round((quizAcc + runAcc) / 2);
 
     const chapterBadges = CHAPTERS.map((ch) => {
+      const chTotal = ch.endLevel - ch.startLevel + 1;
       let cleared = 0;
       for (let i = ch.startLevel; i <= ch.endLevel; i++) {
         if ((save.starsByLevel[i] ?? 0) > 0) cleared++;
       }
-      const done = cleared === 10;
-      return `<span class="lic-ch-badge ${done ? 'done' : ''}">${ch.id}-Bob: ${cleared}/10</span>`;
+      const done = cleared === chTotal;
+      return `<span class="lic-ch-badge ${done ? 'done' : ''}">${ch.id}-Bob: ${cleared}/${chTotal}</span>`;
     }).join('');
 
     body.innerHTML = `
@@ -1002,7 +1329,7 @@ export class HudManager {
             <div class="prava-country">O‘ZBEKISTON RESPUBLIKASI • UZ</div>
             <div class="prava-title">HAYDOVCHILIK GUVOHNOMASI</div>
           </div>
-          <div class="prava-cat-badge">${hasPrava ? 'B • C • PRO' : 'O‘QUVCHI'}</div>
+          <div class="prava-cat-badge">${hasPrava ? 'B • C • PRAVA' : 'O‘QUVCHI'}</div>
         </div>
         <div class="prava-body">
           <div class="prava-avatar">🚘</div>
@@ -1010,9 +1337,9 @@ export class HudManager {
             <div class="prava-row"><span>Haydovchi:</span><strong>${save.driverTitleUz}</strong></div>
             <div class="prava-row"><span>Davlat raqami:</span><strong>${save.licensePlate}</strong></div>
             <div class="prava-row"><span>Daraja:</span><strong class="prava-rank">${rankUz}</strong></div>
-            <div class="prava-row"><span>Jami yulduz / XP:</span><strong>★ ${totalStars}/150 • ⚡ ${save.xp} XP</strong></div>
-            <div class="prava-row"><span>Aniqlik darajasi:</span><strong>${overallAcc}%</strong></div>
-            <div class="prava-row"><span>Yutuqlar / Avtolar:</span><strong>🏆 ${save.unlockedAchievements.length}/${ACHIEVEMENTS.length} • 🚗 ${save.unlockedCars.length}/${CAR_MODELS.length}</strong></div>
+            <div class="prava-row"><span>Nazariy / Avtodrom:</span><strong>${save.theoryExamPassed ? '✓ Nazariy' : '○ Nazariy'} • ${save.autodromePassed ? '✓ Avtodrom' : '○ Avtodrom'}</strong></div>
+            <div class="prava-row"><span>Jami yulduz / XP:</span><strong>★ ${totalStars}/${LEVELS.length * 3} • ⚡ ${save.xp} XP</strong></div>
+            <div class="prava-row"><span>Aniqlik / Biletlar:</span><strong>${overallAcc}% • ${save.passedTickets.length}/10 bilet</strong></div>
           </div>
         </div>
         <div class="prava-chapters">${chapterBadges}</div>
@@ -1022,15 +1349,41 @@ export class HudManager {
 
   public renderLevels(save: SaveData): void {
     this.testModeBtn.textContent = save.testModeUnlockAll
-      ? '🔓 Barcha 50 bosqich ochiq (Test)'
-      : '🔒 Barcha 50 bosqichni ochish (Test)';
+      ? `🔓 Barcha ${LEVELS.length} bosqich ochiq (Test)`
+      : `🔒 Barcha ${LEVELS.length} bosqichni ochish (Test)`;
     this.testModeBtn.classList.toggle('active', save.testModeUnlockAll);
 
+    const pedCount = LEVELS.filter((l) => l.levelMode === 'pedestrian').length;
+    const hybCount = LEVELS.filter((l) => l.levelMode === 'hybrid').length;
+    const drvCount = LEVELS.filter((l) => (l.levelMode ?? 'driver') === 'driver').length;
+
+    const modeFilters: Array<{ id: 'all' | LevelMode; label: string }> = [
+      { id: 'all', label: `Barchasi (${LEVELS.length})` },
+      { id: 'pedestrian', label: `🚶 Piyoda (${pedCount})` },
+      { id: 'hybrid', label: `🔄 Aralash (${hybCount})` },
+      { id: 'driver', label: `🚗 Haydovchi (${drvCount})` },
+    ];
+    this.levelModeTabsEl.innerHTML = '';
+    for (const mf of modeFilters) {
+      const btn = document.createElement('button');
+      btn.className = `mode-pill-btn ${this.selectedModeFilter === mf.id ? 'active' : ''}`;
+      btn.textContent = mf.label;
+      btn.addEventListener('click', () => {
+        this.selectedModeFilter = mf.id;
+        this.renderLevels(save);
+      });
+      this.levelModeTabsEl.appendChild(btn);
+    }
+
+    this.chapterTabsEl.classList.toggle('hidden', this.selectedModeFilter !== 'all');
     this.chapterTabsEl.innerHTML = '';
     for (const ch of CHAPTERS) {
       const btn = document.createElement('button');
       btn.className = `chapter-tab ${ch.id === this.selectedChapterTab ? 'active' : ''}`;
-      btn.textContent = `${ch.id}-Bob (${ch.startLevel}–${ch.endLevel})`;
+      btn.textContent =
+        ch.id === 1
+          ? `1-Bob: Piyoda (${ch.startLevel}–${ch.endLevel})`
+          : `${ch.id}-Bob (${ch.startLevel}–${ch.endLevel})`;
       btn.addEventListener('click', () => {
         this.selectedChapterTab = ch.id;
         this.renderLevels(save);
@@ -1038,14 +1391,32 @@ export class HudManager {
       this.chapterTabsEl.appendChild(btn);
     }
 
-    const activeCh = CHAPTERS.find((c) => c.id === this.selectedChapterTab) ?? CHAPTERS[0];
-    this.chapterSubtitleEl.textContent = `${activeCh.titleUz} — ${activeCh.subtitleUz}`;
+    let visibleLevels: LevelConfig[];
+    if (this.selectedModeFilter === 'all') {
+      const activeCh = CHAPTERS.find((c) => c.id === this.selectedChapterTab) ?? CHAPTERS[0];
+      this.chapterSubtitleEl.textContent = `${activeCh.titleUz} — ${activeCh.subtitleUz}`;
+      visibleLevels = LEVELS.filter((l) => l.chapter === activeCh.id);
+    } else {
+      const subMap: Record<LevelMode, string> = {
+        pedestrian: 'Piyodalar YHQ xavfsizligi: trotuar, svetofor, zebra, maktab va tungi jilet',
+        hybrid: 'Piyoda + Haydovchi aralash imtihon missiyasi (piyoda boring -> F bilan mashinaga o‘tiring)',
+        driver: 'Avtomobil haydovchilari uchun 50 bosqichli to‘liq O‘zbekiston YHQ karyerasi',
+      };
+      this.chapterSubtitleEl.textContent = subMap[this.selectedModeFilter];
+      visibleLevels = LEVELS.filter((l) => (l.levelMode ?? 'driver') === this.selectedModeFilter);
+    }
 
     this.levelsGrid.innerHTML = '';
-    const chapterLevels = LEVELS.filter((l) => l.chapter === activeCh.id);
-    for (const lvl of chapterLevels) {
+    for (const lvl of visibleLevels) {
       const unlocked = save.testModeUnlockAll || lvl.id <= save.unlockedLevel;
       const stars = save.starsByLevel[lvl.id] ?? 0;
+      const mode = lvl.levelMode ?? 'driver';
+      const modeBadge =
+        mode === 'pedestrian'
+          ? '<span class="lvl-mode-tag mode-ped">🚶 Piyoda</span>'
+          : mode === 'hybrid'
+            ? '<span class="lvl-mode-tag mode-hybrid">🔄 Aralash</span>'
+            : '<span class="lvl-mode-tag mode-drv">🚗 Haydovchi</span>';
       const card = document.createElement('button');
       card.className = `level-card ${unlocked ? '' : 'locked'} ${lvl.id % 10 === 0 ? 'exam-card' : ''}`;
       card.disabled = !unlocked;
@@ -1054,7 +1425,7 @@ export class HudManager {
         .join('');
       card.innerHTML = `
         <div class="level-card-top">
-          <span class="level-num">${lvl.id}-bosqich</span>
+          <span class="level-num">${lvl.id}-bosqich ${modeBadge}</span>
           <span class="level-stars">${unlocked ? starsHtml : '🔒'}</span>
         </div>
         <div class="level-card-title">${lvl.titleUz}</div>
@@ -1325,14 +1696,54 @@ export class HudManager {
 
   public openQuizModal(
     question: QuizQuestion,
-    examProgress?: { index: number; total: number; correct: number }
+    examProgress?: {
+      index: number;
+      total: number;
+      correct: number;
+      mistakes?: number;
+      maxMistakes?: number;
+      titleUz?: string;
+      timeRemainingSec?: number | null;
+      failedFlag?: boolean;
+      allowExit?: boolean;
+    }
   ): void {
+    const exitBtn = this.root.querySelector<HTMLButtonElement>('#btn-quiz-exit');
     if (examProgress) {
-      this.quizBadgeEl.textContent = `YHQ NAZARIY IMTIHON • ${examProgress.index + 1}/${examProgress.total}`;
-      this.quizRewardHintEl.textContent = `To‘g‘ri javoblar: ${examProgress.correct}`;
+      this.quizBadgeEl.textContent = `${examProgress.titleUz ?? 'YHQ NAZARIY IMTIHON'} • ${examProgress.index + 1}/${examProgress.total}`;
+      this.quizRewardHintEl.textContent = `To‘g‘ri: ${examProgress.correct}`;
+
+      if (examProgress.maxMistakes !== undefined && examProgress.mistakes !== undefined) {
+        this.quizMistakesPillEl.classList.remove('hidden');
+        this.quizMistakesPillEl.textContent = `Xatolar: ${examProgress.mistakes}/${examProgress.maxMistakes}`;
+        this.quizMistakesPillEl.classList.toggle('danger', examProgress.mistakes > examProgress.maxMistakes);
+      } else {
+        this.quizMistakesPillEl.classList.add('hidden');
+      }
+
+      if (examProgress.timeRemainingSec !== undefined && examProgress.timeRemainingSec !== null) {
+        this.quizTimerPillEl.classList.remove('hidden');
+        this.updateQuizTimer(examProgress.timeRemainingSec);
+      } else {
+        this.quizTimerPillEl.classList.add('hidden');
+      }
+
+      if (examProgress.failedFlag) {
+        this.quizFailBannerEl.classList.remove('hidden');
+        this.quizFailBannerEl.textContent =
+          '⚠ Imtihondan o‘ta olmadingiz (3 ta xato)! Barcha xatolarni ko‘rib chiqish uchun davom etishingiz yoki chiqishingiz mumkin.';
+      } else {
+        this.quizFailBannerEl.classList.add('hidden');
+      }
+
+      if (exitBtn) exitBtn.classList.toggle('hidden', !examProgress.allowExit);
     } else {
       this.quizBadgeEl.textContent = 'YHQ SAVOL NUQTASI';
       this.quizRewardHintEl.textContent = '+50 ball • +20 tanga';
+      this.quizTimerPillEl.classList.add('hidden');
+      this.quizMistakesPillEl.classList.add('hidden');
+      this.quizFailBannerEl.classList.add('hidden');
+      if (exitBtn) exitBtn.classList.add('hidden');
     }
 
     const imgSrc = question.signImage ?? (question.signType ? this.getSignUrl(question.signType) : null);
@@ -1360,11 +1771,21 @@ export class HudManager {
     });
   }
 
+  public updateQuizTimer(secondsLeft: number): void {
+    const s = Math.max(0, Math.ceil(secondsLeft));
+    const mm = Math.floor(s / 60);
+    const ss = s % 60;
+    this.quizTimerPillEl.textContent = `⏱ ${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+    this.quizTimerPillEl.classList.toggle('danger', s <= 120);
+  }
+
   public resolveQuizModal(
     selectedIndex: number,
     correctIndex: number,
     explanationUz: string,
-    earnedCoins: number
+    earnedCoins: number,
+    officialFailBanner?: string,
+    liveStats?: { correct: number; mistakes: number; maxMistakes?: number }
   ): void {
     const isCorrect = selectedIndex === correctIndex;
     const btns = this.quizOptionsEl.querySelectorAll<HTMLButtonElement>('.quiz-option-btn');
@@ -1373,6 +1794,20 @@ export class HudManager {
       if (idx === correctIndex) btn.classList.add('correct');
       else if (idx === selectedIndex && !isCorrect) btn.classList.add('wrong');
     });
+
+    if (liveStats) {
+      this.quizRewardHintEl.textContent = `To‘g‘ri: ${liveStats.correct}`;
+      if (liveStats.maxMistakes !== undefined) {
+        this.quizMistakesPillEl.classList.remove('hidden');
+        this.quizMistakesPillEl.textContent = `Xatolar: ${liveStats.mistakes}/${liveStats.maxMistakes}`;
+        this.quizMistakesPillEl.classList.toggle('danger', liveStats.mistakes > liveStats.maxMistakes);
+      }
+    }
+
+    if (officialFailBanner) {
+      this.quizFailBannerEl.classList.remove('hidden');
+      this.quizFailBannerEl.textContent = officialFailBanner;
+    }
 
     this.quizFeedbackEl.className = `quiz-feedback ${isCorrect ? 'feedback-ok' : 'feedback-err'}`;
     this.quizFeedbackEl.innerHTML = isCorrect
@@ -1383,6 +1818,7 @@ export class HudManager {
   }
 
   public setLevelInfo(level: LevelConfig): void {
+    this.updateAutodromeHud(null);
     this.hudLevelTitle.textContent = level.isFreeRoam
       ? 'Erkin Yurish — Shahar'
       : `${level.id}-bosqich: ${level.titleUz}`;
@@ -1399,6 +1835,99 @@ export class HudManager {
     this.setEmergencyAlert(null);
     this.toastTimer = 0;
     this.toastBanner.classList.add('hidden');
+  }
+
+  public setAutodromeHeader(titleUz: string, _objectiveUz: string): void {
+    this.hudLevelTitle.textContent = titleUz;
+    this.hudObjective.textContent = '';
+    this.hudObjective.classList.add('faded');
+    this.objectiveFadeTimer = 0;
+    const legend = this.root.querySelector('#minimap-legend');
+    if (legend) legend.textContent = '● Avtodrom';
+    this.hideSignCard();
+    this.hideStopProgress();
+    this.setOfficerHint(null);
+    this.setEmergencyAlert(null);
+  }
+
+  public drawAutodromeMinimap(
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    playerX: number,
+    playerZ: number,
+    playerRotY: number,
+    targetX: number,
+    targetZ: number,
+    cones: Array<{ x: number; z: number; knocked: boolean }>
+  ): void {
+    const ctx = this.minimapCtx;
+    const w = this.minimapCanvas.width;
+    const h = this.minimapCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = 'rgba(11, 20, 36, 0.92)';
+    ctx.fillRect(0, 0, w, h);
+
+    const pad = 12;
+    const bw = Math.max(40, bounds.maxX - bounds.minX);
+    const bd = Math.max(40, bounds.maxZ - bounds.minZ);
+    const scale = Math.min((w - pad * 2) / bw, (h - pad * 2) / bd);
+    const ox = (w - bw * scale) / 2 - bounds.minX * scale;
+    const oz = (h - bd * scale) / 2 - bounds.minZ * scale;
+
+    const mx = (x: number) => ox + x * scale;
+    const mz = (z: number) => oz + z * scale;
+
+    // Autodrome tarmac rectangle
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(mx(bounds.minX), mz(bounds.minZ), bw * scale, bd * scale);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(mx(bounds.minX), mz(bounds.minZ), bw * scale, bd * scale);
+
+    // Estakada ramp highlight
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(mx(-36.75), mz(-20), 5.5 * scale, 40 * scale);
+
+    // Standing orange cones
+    ctx.fillStyle = '#f97316';
+    for (let i = 0; i < cones.length; i++) {
+      const c = cones[i];
+      if (c.knocked) continue;
+      ctx.beginPath();
+      ctx.arc(mx(c.x), mz(c.z), 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Active target marker
+    const tx = mx(targetX);
+    const tz = mz(targetZ);
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.35)';
+    ctx.beginPath();
+    ctx.arc(tx, tz, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(tx, tz, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Player arrow
+    const px = mx(playerX);
+    const pz = mz(playerZ);
+    ctx.save();
+    ctx.translate(px, pz);
+    ctx.rotate(-playerRotY);
+    ctx.fillStyle = '#38bdf8';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(4.2, 5);
+    ctx.lineTo(0, 2.8);
+    ctx.lineTo(-4.2, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   public setOfficerHint(gesture: OfficerGesture | null): void {
@@ -1452,8 +1981,47 @@ export class HudManager {
     blinkOn: boolean;
     muted: boolean;
     cameraMode: CameraMode;
+    avatarMode?: ActiveAvatarMode;
+    pedCamMode?: PedCameraMode;
+    pedMoving?: boolean;
+    pedRunning?: boolean;
+    lookedLeft?: boolean;
+    lookedRight?: boolean;
+    vestOn?: boolean;
+    nearEnterCar?: boolean;
     dt: number;
   }): void {
+    const avatar: ActiveAvatarMode = params.avatarMode ?? 'car';
+    if (avatar !== this.prevAvatarMode) {
+      this.prevAvatarMode = avatar;
+      const isPed = avatar === 'pedestrian';
+      this.carDashClusterEl.classList.toggle('hidden', isPed);
+      this.pedDashClusterEl.classList.toggle('hidden', !isPed);
+      this.touchControlsEl.classList.toggle('ped-hidden', isPed);
+      this.pedTouchControlsEl.classList.toggle('hidden', !isPed);
+      this.hudMirrorBtn.classList.toggle('hidden', isPed);
+      if (isPed) this.mirrorFrameEl.classList.add('hidden');
+    }
+
+    if (avatar === 'pedestrian') {
+      this.pedPaceEl.textContent = params.pedRunning
+        ? '🏃 Yugurmoqda'
+        : params.pedMoving
+          ? '🚶 Yurmoqda'
+          : '🧍 Turibdi';
+      this.pedPaceEl.classList.toggle('running', Boolean(params.pedRunning));
+      this.pedLookLeftBtn.classList.toggle('checked', Boolean(params.lookedLeft));
+      this.pedLookLeftBtn.textContent = params.lookedLeft ? '✓ Chapga (Q)' : '◀ Q Chapga';
+      this.pedLookRightBtn.classList.toggle('checked', Boolean(params.lookedRight));
+      this.pedLookRightBtn.textContent = params.lookedRight ? '✓ O‘ngga (E)' : 'O‘ngga E ▶';
+      this.pedVestBtn.className = `sys-chip ${params.vestOn ? 'on' : ''}`;
+      this.pedVestBtn.textContent = params.vestOn ? '✓ 🦺 Jilet' : '🦺 Jilet (V)';
+      this.pedEnterCarBtn.classList.toggle('hidden', !params.nearEnterCar);
+      this.enterCarBannerEl.classList.toggle('hidden', !params.nearEnterCar);
+      this.hudCamBtn.textContent = params.pedCamMode === 'first' ? '1-SHAXS' : '3D';
+    } else {
+      this.enterCarBannerEl.classList.add('hidden');
+    }
     const scoreInt = Math.max(0, Math.round(params.score));
     if (scoreInt !== this.prevScore) {
       this.prevScore = scoreInt;
@@ -1584,7 +2152,7 @@ export class HudManager {
       this.prevMuted = params.muted;
       this.hudMuteBtn.textContent = params.muted ? '🔇' : '🔊';
     }
-    if (params.cameraMode !== this.prevCam) {
+    if (avatar === 'car' && params.cameraMode !== this.prevCam) {
       this.prevCam = params.cameraMode;
       this.hudCamBtn.textContent =
         params.cameraMode === 'third'
@@ -1681,13 +2249,13 @@ export class HudManager {
     const nextBtn = this.root.querySelector<HTMLButtonElement>('#btn-summary-next')!;
 
     badge.textContent =
-      params.passed && params.level.id === 50
+      params.passed && params.level.id === LEVELS.length
         ? '🏆 O‘ZBEKISTON PRAVA GUVOHNOMASI OLINDI!'
         : params.passed
           ? 'BOSQICH MUVAFFAQIYATLI YAKUNLANDI'
           : 'BOSQICH O‘TILMADI';
     title.textContent =
-      params.passed && params.level.id === 50
+      params.passed && params.level.id === LEVELS.length
         ? 'Tabriklaymiz, YHQ Ustasi!'
         : params.passed
           ? params.stars === 3

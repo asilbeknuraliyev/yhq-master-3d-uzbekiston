@@ -1,5 +1,6 @@
 import {
   AchievementId,
+  AutodromeExerciseId,
   CarColorId,
   CarModelId,
   DailyQuestId,
@@ -20,7 +21,14 @@ const VALID_FINISHES: PaintFinishId[] = ['metallic', 'matte', 'pearl'];
 const VALID_RIMS: RimStyleId[] = ['classic', 'sport', 'gold', 'carbon'];
 const VALID_TINTS: TintLevelId[] = ['none', 'light', 'dark', 'limo'];
 const VALID_TRANSMISSIONS: TransmissionMode[] = ['auto', 'realistic'];
-const VALID_QUALITIES: GraphicsQuality[] = ['low', 'medium', 'high'];
+const VALID_QUALITIES: GraphicsQuality[] = ['auto', 'low', 'medium', 'high'];
+const VALID_AUTODROME_EXERCISES: AutodromeExerciseId[] = [
+  'estakada',
+  'parallel',
+  'garage',
+  'slalom',
+  'turn3',
+];
 const VALID_CARS: CarModelId[] = [
   'sedan',
   'minivan',
@@ -39,10 +47,10 @@ const VALID_ACHIEVEMENTS: AchievementId[] = [
   'supercar_collector',
   'night_master',
 ];
-const MAX_LEVEL = 50;
+const MAX_LEVEL = 80;
 
 export const DEFAULT_SAVE: SaveData = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   unlockedLevel: 1,
   starsByLevel: {},
   bestScoreByLevel: {},
@@ -61,7 +69,7 @@ export const DEFAULT_SAVE: SaveData = {
   transmissionMode: 'auto',
   testModeUnlockAll: false,
   rearviewMirror: false,
-  graphicsQuality: 'medium',
+  graphicsQuality: 'auto',
   showFps: false,
   forceTouchControls: false,
   totalQuizzesAnswered: 0,
@@ -82,6 +90,11 @@ export const DEFAULT_SAVE: SaveData = {
   },
   unlockedAchievements: [],
   driverTitleUz: 'Haydovchi #01',
+  wrongQuizIds: [],
+  passedTickets: [],
+  theoryExamPassed: false,
+  autodromePassed: false,
+  autodromeCompletedExercises: [],
 };
 
 function mapLegacyCar(id: unknown): CarModelId | null {
@@ -112,6 +125,9 @@ function sanitizeSave(raw: unknown): SaveData {
       questProgress: { ...DEFAULT_SAVE.questProgress },
       questClaimed: { ...DEFAULT_SAVE.questClaimed },
       unlockedAchievements: [],
+      wrongQuizIds: [],
+      passedTickets: [],
+      autodromeCompletedExercises: [],
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -213,8 +229,40 @@ function sanitizeSave(raw: unknown): SaveData {
       )
     : [];
 
+  const wrongQuizIds: string[] = Array.isArray(obj.wrongQuizIds)
+    ? Array.from(
+        new Set(
+          obj.wrongQuizIds
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .slice(0, 200)
+        )
+      )
+    : [];
+
+  const passedTickets: number[] = Array.isArray(obj.passedTickets)
+    ? Array.from(
+        new Set(
+          obj.passedTickets.filter(
+            (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 20
+          )
+        )
+      ).sort((a, b) => a - b)
+    : [];
+
+  const autodromeCompletedExercises: AutodromeExerciseId[] = Array.isArray(
+    obj.autodromeCompletedExercises
+  )
+    ? Array.from(
+        new Set(
+          obj.autodromeCompletedExercises.filter((ex): ex is AutodromeExerciseId =>
+            VALID_AUTODROME_EXERCISES.includes(ex as AutodromeExerciseId)
+          )
+        )
+      )
+    : [];
+
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     unlockedLevel: unlocked,
     starsByLevel,
     bestScoreByLevel,
@@ -235,7 +283,7 @@ function sanitizeSave(raw: unknown): SaveData {
     rearviewMirror: Boolean(obj.rearviewMirror),
     graphicsQuality: VALID_QUALITIES.includes(obj.graphicsQuality as GraphicsQuality)
       ? (obj.graphicsQuality as GraphicsQuality)
-      : 'medium',
+      : 'auto',
     showFps: Boolean(obj.showFps),
     forceTouchControls: Boolean(obj.forceTouchControls),
     totalQuizzesAnswered: Number.isFinite(obj.totalQuizzesAnswered as number)
@@ -263,6 +311,11 @@ function sanitizeSave(raw: unknown): SaveData {
       typeof obj.driverTitleUz === 'string' && obj.driverTitleUz.trim().length > 0
         ? obj.driverTitleUz.trim().slice(0, 24)
         : DEFAULT_SAVE.driverTitleUz,
+    wrongQuizIds,
+    passedTickets,
+    theoryExamPassed: Boolean(obj.theoryExamPassed),
+    autodromePassed: Boolean(obj.autodromePassed),
+    autodromeCompletedExercises,
   };
 }
 

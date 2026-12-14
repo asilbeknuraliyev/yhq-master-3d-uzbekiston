@@ -17,8 +17,11 @@ export {
   getSignImagePath,
 };
 
+const signBoardMaterials: THREE.MeshStandardMaterial[] = [];
+let currentSignNightReflective = false;
+
 /**
- * Returns the cached, crisp 256x256 3D Texture loaded from `public/signs/*.svg`
+ * Returns the cached, print-grade 512x512 3D Texture loaded from `public/signs/*.svg`
  * with synchronous vector fallback so NO traffic sign is ever blank or invisible.
  */
 export function getSignTexture(type: SignType): THREE.Texture {
@@ -39,20 +42,36 @@ export function getSignDataUrl(type: SignType): string {
 }
 
 /**
+ * Enables realistic retro-reflective headlight sheen on all 3D traffic sign faces at night.
+ */
+export function setSignNightReflection(isNight: boolean): void {
+  currentSignNightReflective = isNight;
+  const intensity = isNight ? 0.58 : 0.04;
+  for (let i = 0; i < signBoardMaterials.length; i++) {
+    signBoardMaterials[i].emissiveIntensity = intensity;
+  }
+}
+
+/**
  * Returns the cached shared Material for a given official traffic sign board.
- * Uses DoubleSide so signs are ALWAYS visible from any approach angle.
+ * Uses DoubleSide + retro-reflective emissiveMap so signs stay legible day and night.
  */
 export function getSignBoardMaterial(type: SignType): THREE.MeshStandardMaterial {
   return ResourceCache.getMaterial(`sign-mat:${type}`, () => {
     const tex = getSignTexture(type);
-    return new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       map: tex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: tex,
+      emissiveIntensity: currentSignNightReflective ? 0.58 : 0.04,
       transparent: true,
       alphaTest: 0.12,
-      roughness: 0.34,
-      metalness: 0.04,
+      roughness: 0.28,
+      metalness: 0.08,
       side: THREE.DoubleSide,
     });
+    signBoardMaterials.push(mat);
+    return mat;
   });
 }
 

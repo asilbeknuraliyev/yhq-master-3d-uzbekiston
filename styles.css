@@ -2726,5 +2726,583 @@ h3,
   }
 }
 
+/* ============================================================================
+   PEDESTRIAN MODE HUD, MODE FILTER BAR & HYBRID ENTER-CAR UI
+   ============================================================================ */
+
+.mode-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mode-pill-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: all 0.16s ease;
+}
+
+.mode-pill-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.mode-pill-btn.active {
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  border-color: #bae6fd;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+}
+
+.lvl-mode-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.lvl-mode-tag.mode-ped {
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
+}
+
+.lvl-mode-tag.mode-hybrid {
+  background: rgba(245, 158, 11, 0.28);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.lvl-mode-tag.mode-drv {
+  background: rgba(14, 165, 233, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+/* Pedestrian Status Panel (replaces Car Speedometer when on foot) */
+.ped-dash-cluster {
+  min-width: 245px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ped-dash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ped-mode-tag {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+  letter-spacing: 0.4px;
+}
+
+.ped-pace-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  color: #bbf7d0;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ped-pace-pill.running {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+
+.ped-look-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ped-check-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.ped-check-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.ped-check-btn.checked {
+  background: rgba(22, 163, 74, 0.38);
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+
+.ped-actions-row {
+  display: flex;
+  gap: 6px;
+}
+
+.ped-enter-btn {
+  flex: 1;
+  padding: 6px 10px !important;
+  font-size: 12.5px !important;
+  animation: pulseEnter 1.2s ease-in-out infinite;
+}
+
+@keyframes pulseEnter {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55); }
+  50% { box-shadow: 0 0 0 8px rgba(56, 189, 248, 0); }
+}
+
+.enter-car-banner {
+  position: absolute;
+  bottom: 118px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: rgba(2, 132, 199, 0.95);
+  border: 2px solid #bae6fd;
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 10px 28px rgba(2, 132, 199, 0.45);
+  z-index: 20;
+}
+
+.touch-controls.ped-hidden {
+  display: none !important;
+}
+
+.ped-dpad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.ped-dpad-mid {
+  display: flex;
+  gap: 6px;
+}
 
 
+
+
+
+
+/* ============================================================================
+   OFFICIAL UZBEKISTAN "PRAVA" EXAM HUB & 3D AUTODROME HUD
+   ============================================================================ */
+
+.prava-hub-panel {
+  max-width: 960px;
+  width: 94vw;
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.prava-tabs {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.prava-main-tab {
+  flex: 1;
+  min-width: 220px;
+  padding: 11px 14px !important;
+  font-size: 13.5px !important;
+}
+
+.prava-body-scroll {
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.prava-hero-row {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 12px;
+}
+
+.prava-official-card,
+.prava-mistakes-card {
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(15, 36, 66, 0.9), rgba(14, 116, 144, 0.25));
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prava-mistakes-card {
+  background: linear-gradient(145deg, rgba(30, 41, 59, 0.9), rgba(120, 53, 15, 0.24));
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.autodrome-hero-card {
+  background: linear-gradient(145deg, rgba(15, 36, 66, 0.92), rgba(22, 163, 74, 0.24));
+  border-color: rgba(74, 222, 128, 0.5);
+}
+
+.prava-card-badge {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+.prava-card-badge.badge-ok {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+
+.prava-card-badge.badge-warn {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #fbbf24;
+  color: #fef08a;
+}
+
+.prava-official-card h3,
+.prava-mistakes-card h3 {
+  margin: 0;
+  font-size: 17px;
+  color: #f8fafc;
+}
+
+.prava-official-card p,
+.prava-mistakes-card p {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  flex: 1;
+}
+
+.prava-section-title {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  text-align: left;
+  letter-spacing: 0.4px;
+}
+
+.prava-tickets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.prava-ticket-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 10px 8px;
+  border-radius: 10px;
+  background: rgba(15, 28, 50, 0.85);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  color: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.prava-ticket-btn:hover {
+  transform: translateY(-2px);
+  border-color: #38bdf8;
+}
+
+.prava-ticket-btn.passed {
+  background: rgba(22, 163, 74, 0.22);
+  border-color: #4ade80;
+}
+
+.ticket-num {
+  font-family: 'Chakra Petch', sans-serif;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.ticket-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.prava-ticket-btn.passed .ticket-sub {
+  color: #86efac;
+  font-weight: 700;
+}
+
+.prava-topics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 9px;
+}
+
+.prava-topic-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 28, 50, 0.85);
+  border: 1.5px solid rgba(56, 189, 248, 0.28);
+  color: #f1f5f9;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.prava-topic-btn:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.2);
+}
+
+.topic-ico {
+  font-size: 18px;
+}
+
+.autodrome-ex-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 10px;
+}
+
+.autodrome-ex-card {
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: rgba(15, 28, 50, 0.86);
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.autodrome-ex-card.done {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(20, 83, 45, 0.28);
+}
+
+.autodrome-ex-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.autodrome-ex-num {
+  color: #38bdf8;
+}
+
+.autodrome-ex-status {
+  color: #94a3b8;
+}
+
+.autodrome-ex-card.done .autodrome-ex-status {
+  color: #4ade80;
+}
+
+.autodrome-ex-card h4 {
+  margin: 0;
+  font-size: 14.5px;
+  color: #f8fafc;
+}
+
+.autodrome-ex-card p {
+  margin: 0;
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.38;
+  flex: 1;
+}
+
+/* Official Quiz Timer, Mistakes Counter & Instant Fail Banner */
+.quiz-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quiz-meta-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.quiz-meta-pill.danger {
+  background: rgba(185, 28, 28, 0.35);
+  border-color: #f87171;
+  color: #fecaca;
+}
+
+.btn-quiz-exit {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+}
+
+.quiz-fail-banner {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(185, 28, 28, 0.28);
+  border: 1.5px solid #f87171;
+  color: #fee2e2;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: left;
+}
+
+/* Live 3D Autodrome In-Game Exercise Panel */
+.autodrome-hud-panel {
+  position: absolute;
+  top: 76px;
+  left: 16px;
+  width: min(390px, 46vw);
+  padding: 11px 14px;
+  border-radius: 14px;
+  text-align: left;
+  pointer-events: none;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.autodrome-hud-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.autodrome-hud-title {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.autodrome-hud-stats {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.autodrome-hud-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.auto-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #94a3b8;
+}
+
+.auto-pill.active {
+  background: rgba(14, 165, 233, 0.3);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.auto-pill.done {
+  background: rgba(22, 163, 74, 0.32);
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+
+.autodrome-hud-hint {
+  font-size: 12.2px;
+  color: #e2e8f0;
+  line-height: 1.35;
+}
+
+.autodrome-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.autodrome-bar-fill {
+  height: 100%;
+  width: 6%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  transition: width 0.2s ease;
+}
+
+@media (max-width: 780px) {
+  .prava-hero-row {
+    grid-template-columns: 1fr;
+  }
+  .autodrome-hud-panel {
+    width: calc(100vw - 24px);
+    left: 12px;
+    top: 68px;
+  }
+}

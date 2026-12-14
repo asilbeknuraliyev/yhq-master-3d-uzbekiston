@@ -340,27 +340,30 @@ class ResourceCacheImpl {
   }
 
   /**
-   * Loads an official SVG sign from `public/signs/*.svg` onto a crisp 256x256
+   * Loads an official SVG sign from `public/signs/*.svg` onto a print-grade 512x512
    * offscreen <canvas> with SRGBColorSpace and max anisotropy.
    *
    * Bulletproof guarantees:
-   * 1. Draws a crisp vector fallback synchronously FIRST so no sign is EVER blank.
+   * 1. Draws a crisp 2x vector fallback synchronously FIRST so no sign is EVER blank.
    * 2. Fetches the SVG text, normalizes explicit pixel width/height attributes,
-   *    rasterizes via safe Blob URL onto a test canvas, verifies non-empty alpha,
+   *    rasterizes via safe Blob URL onto a 512x512 test canvas, verifies non-empty alpha,
    *    and copies onto the live CanvasTexture.
-   * 3. If any SVG fails to load or rasterize, keeps the crisp fallback intact.
+   * 3. If any SVG fails to load or rasterize, keeps the crisp 512x512 fallback intact.
    */
   public loadSignSvgTexture(imagePath: string, fallbackMeta?: SignFallbackMeta): THREE.Texture {
-    const key = `sign-svg:${imagePath}`;
+    const key = `sign-svg-512:${imagePath}`;
     return this.getTexture(key, () => {
-      const S = 256;
+      const S = 512;
       const canvas = document.createElement('canvas');
       canvas.width = S;
       canvas.height = S;
       const ctx = canvas.getContext('2d')!;
 
-      // Immediate synchronous crisp fallback so sign is never invisible
+      // Immediate synchronous crisp 2x vector fallback so sign is never invisible
+      ctx.save();
+      ctx.scale(2, 2);
       drawFallbackSignCanvas(ctx, fallbackMeta);
+      ctx.restore();
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -370,7 +373,7 @@ class ResourceCacheImpl {
       tex.magFilter = THREE.LinearFilter;
       tex.needsUpdate = true;
 
-      // Async upgrade to official Wikimedia SVG rasterized with explicit pixel dimensions
+      // Async upgrade to official Wikimedia SVG rasterized at crisp 512x512 print-grade DPI
       void (async () => {
         try {
           const res = await fetch(imagePath);
@@ -378,8 +381,7 @@ class ResourceCacheImpl {
           let svgText = await res.text();
           if (!svgText.includes('<svg')) return;
 
-          // Ensure explicit width/height on root <svg> so every browser rasterizes cleanly
-          svgText = svgText.replace(/<svg([^>]*)>/i, (full, attrs: string) => {
+          svgText = svgText.replace(/<svg([^>]*)>/i, (_full, attrs: string) => {
             let next = attrs;
             if (!/\bwidth\s*=/i.test(next)) next += ` width="${S}"`;
             if (!/\bheight\s*=/i.test(next)) next += ` height="${S}"`;
@@ -402,10 +404,12 @@ class ResourceCacheImpl {
             testCanvas.height = S;
             const tctx = testCanvas.getContext('2d')!;
             tctx.clearRect(0, 0, S, S);
+            tctx.imageSmoothingEnabled = true;
+            tctx.imageSmoothingQuality = 'high';
 
             const iw = img.naturalWidth || S;
             const ih = img.naturalHeight || S;
-            const pad = 10;
+            const pad = 16;
             const avail = S - pad * 2;
             const scale = Math.min(avail / iw, avail / ih);
             const dw = iw * scale;
@@ -415,7 +419,7 @@ class ResourceCacheImpl {
             // Verify rasterized image actually drew visible pixels before replacing fallback
             const sample = tctx.getImageData(0, 0, S, S).data;
             let visiblePixels = 0;
-            for (let i = 3; i < sample.length; i += 64) {
+            for (let i = 3; i < sample.length; i += 256) {
               if (sample[i] > 20) visiblePixels++;
             }
             if (visiblePixels > 30) {

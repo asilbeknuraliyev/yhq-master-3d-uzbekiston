@@ -23,13 +23,21 @@ function lerpAngle(current: number, target: number, alpha: number): number {
   return current + diff * Math.min(1, alpha);
 }
 
+export interface PedPlayerContext {
+  pos: THREE.Vector3;
+  active: boolean;
+  vestOn: boolean;
+  isNight: boolean;
+  isRain: boolean;
+  onHonk?: () => void;
+}
+
 /**
  * Pooled NPC Traffic Manager with realistic lane discipline:
- * - Safe following distance to Player car AND every other NPC car (zero ghosting/overlap!)
+ * - Safe following distance to Player car, Player pedestrian (stopping at crosswalks!), AND every other NPC car
  * - Clean stop-line-aware traffic light stopping (stops behind stop line, never freezes inside intersection)
  * - Stops for active pedestrians on crosswalks and closed railway gates
- * - Smooth interpolated turning, spinning wheels, working brake lights
- * - Safe loop respawn (never spawns on top of the player)
+ * - Smooth interpolated turning, spinning wheels, working brake lights, and urgent honking on jaywalking
  */
 export class NpcTrafficManager {
   public readonly root = new THREE.Group();
@@ -37,6 +45,7 @@ export class NpcTrafficManager {
   private pool: NpcCar[] = [];
   private activeCount = 0;
   private collidersBuf: DynamicVehicleCollider[] = [];
+  private honkCooldown = 0;
 
   constructor(template: THREE.Group) {
     this.template = template;
@@ -159,8 +168,11 @@ export class NpcTrafficManager {
     trafficLights: TrafficLightRuntime[],
     railwayCrossings: RailwayCrossingRuntime[] = [],
     crosswalks: CrosswalkDef[] = [],
-    isCrosswalkOccupied?: (id: string) => boolean
+    isCrosswalkOccupied?: (id: string) => boolean,
+    pedPlayer?: PedPlayerContext
   ): void {
+    if (this.honkCooldown > 0) this.honkCooldown = Math.max(0, this.honkCooldown - dt);
+
     for (let i = 0; i < this.activeCount; i++) {
       const car = this.pool[i];
       const target = car.path.waypoints[car.wpIndex];
@@ -200,13 +212,54 @@ export class NpcTrafficManager {
       let desiredSpeed = car.path.speed;
       const safeLookAhead = car.halfLength + 7.5 + car.speed * 0.45;
 
-      // 1. Safe following / obstacle check against Player vehicle
-      const toPlayerX = playerPos.x - car.root.position.x;
-      const toPlayerZ = playerPos.z - car.root.position.z;
-      const forwardPlayer = toPlayerX * ux + toPlayerZ * uz;
-      const lateralPlayer = Math.abs(toPlayerX * -uz + toPlayerZ * ux);
-      if (forwardPlayer > 0 && forwardPlayer < safeLookAhead && lateralPlayer < car.halfWidth + 1.45) {
-        desiredSpeed = 0;
+      // 1. Safe following / obstacle check against Player vehicle (when player is driving)
+      if (!pedPlayer?.active) {
+        const toPlayerX = playerPos.x - car.root.position.x;
+        const toPlayerZ = playerPos.z - car.root.position.z;
+        const forwardPlayer = toPlayerX * ux + toPlayerZ * uz;
+        const lateralPlayer = Math.abs(toPlayerX * -uz + toPlayerZ * ux);
+        if (forwardPlayer > 0 && forwardPlayer < safeLookAhead && lateralPlayer < car.halfWidth + 1.45) {
+          desiredSpeed = 0;
+        }
+      } else {
+        // Smart NPC Interaction with Playable 3D Pedestrian:
+        // - If player pedestrian is waiting at or crossing a zebra crossing (and visible: daylight OR wearing Reflective Vest at night),
+        //   oncoming NPC cars smoothly brake with glowing red taillights and stop before the stop line!
+        // - If player steps directly in front of the car outside a zebra (jaywalking), slam brakes & honk!
+        const pp = pedPlayer.pos;
+        const visibleRange = pedPlayer.isNight && !pedPlayer.vestOn ? 9.5 : 22.0;
+
+        // Check if pedestrian is near/on any crosswalk ahead of this NPC car
+        for (const cw of crosswalks) {
+          const pedDistCw = Math.hypot(pp.x - cw.x, pp.z - cw.z);
+          if (pedDistCw > cw.roadWidth / 2 + 2.6) continue;
+          const cx = cw.x - car.root.position.x;
+          const cz = cw.z - car.root.position.z;
+          const fwdCw = cx * ux + cz * uz;
+          const latCw = Math.abs(cx * -uz + cz * ux);
+          if (
+            latCw < cw.roadWidth / 2 + 1.0 &&
+            fwdCw > car.halfLength + 2.8 &&
+            fwdCw < Math.min(visibleRange, car.halfLength + 17.0)
+          ) {
+            desiredSpeed = 0;
+            break;
+          }
+        }
+
+        // Emergency stop + honk if pedestrian walks directly into our lane
+        const toPedX = pp.x - car.root.position.x;
+        const toPedZ = pp.z - car.root.position.z;
+        const fwdPed = toPedX * ux + toPedZ * uz;
+        const latPed = Math.abs(toPedX * -uz + toPedZ * ux);
+        const emergDist = pedPlayer.isNight && !pedPlayer.vestOn ? 6.5 : 10.5;
+        if (fwdPed > 0 && fwdPed < car.halfLength + emergDist && latPed < car.halfWidth + 0.95) {
+          desiredSpeed = 0;
+          if (car.speed > 2.2 && this.honkCooldown <= 0) {
+            this.honkCooldown = 2.6;
+            pedPlayer.onHonk?.();
+          }
+        }
       }
 
       // 2. Safe following distance against ALL OTHER NPC cars (never drive through each other!)
@@ -277,8 +330,24 @@ export class NpcTrafficManager {
         }
       }
 
+      const refX = pedPlayer?.active ? pedPlayer.pos.x : playerPos.x;
+      const refZ = pedPlayer?.active ? pedPlayer.pos.z : playerPos.z;
+      const distPlayerSq =
+        (car.root.position.x - refX) * (car.root.position.x - refX) +
+        (car.root.position.z - refZ) * (car.root.position.z - refZ);
+      const isFarCulled = distPlayerSq > 160 * 160;
+      car.root.visible = !isFarCulled;
+
+      if (isFarCulled) {
+        // Lightweight coarse waypoint drift while hidden > 160m away
+        car.root.position.x += ux * car.path.speed * 0.5 * dt;
+        car.root.position.z += uz * car.path.speed * 0.5 * dt;
+        continue;
+      }
+
       const isBraking = desiredSpeed < car.speed - 0.5 || desiredSpeed === 0;
-      const rate = desiredSpeed === 0 ? 7.5 : 3.8;
+      const rainBrakeFactor = pedPlayer?.isRain ? 0.52 : 1.0;
+      const rate = desiredSpeed === 0 ? 7.5 * rainBrakeFactor : 3.8;
       car.speed += (desiredSpeed - car.speed) * (1 - Math.exp(-rate * dt));
       if (car.speed < 0.04 && desiredSpeed === 0) car.speed = 0;
 

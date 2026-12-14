@@ -3,6 +3,7 @@ export type ScreenState =
   | 'levels'
   | 'garage'
   | 'encyclopedia'
+  | 'prava'
   | 'license'
   | 'achievements'
   | 'settings'
@@ -15,11 +16,29 @@ export type CameraMode = 'third' | 'cockpit' | 'hood' | 'top';
 
 export type WeatherMode = 'sunny' | 'night' | 'rain' | 'fog' | 'snow';
 
-export type GameMode = 'career' | 'freeroam';
+export type GameMode = 'career' | 'freeroam' | 'autodrome';
+
+export type LevelMode = 'pedestrian' | 'driver' | 'hybrid';
+
+export type ActiveAvatarMode = 'pedestrian' | 'car';
+
+export type PedCameraMode = 'third' | 'first';
 
 export type GearState = 'P' | 'R' | 'N' | 'D';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+
+export type QuizTopic =
+  | 'signs'
+  | 'intersections'
+  | 'lights_officer'
+  | 'speed_overtaking'
+  | 'pedestrians'
+  | 'first_aid_tech';
+
+export type AutodromeExerciseId = 'estakada' | 'parallel' | 'garage' | 'slalom' | 'turn3';
+
+export type PravaExamMode = 'official' | 'ticket' | 'topic' | 'mistakes';
 
 export type TransmissionMode = 'auto' | 'realistic';
 
@@ -474,6 +493,7 @@ export interface QuizQuestion {
   id: string;
   signType?: SignType;
   signImage?: string;
+  topic?: QuizTopic;
   questionUz: string;
   options: string[];
   correctIndex: number;
@@ -656,17 +676,61 @@ export interface NpcPathDef {
   isBus?: boolean;
 }
 
+export interface PedestrianLightDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  cycleOffset: number;
+  greenDur: number;
+  redDur: number;
+  crosswalkId?: string;
+}
+
+export interface SidewalkRailingDef {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+}
+
+export interface ParkedHazardDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  kind: 'bus' | 'car';
+  colorHex: number;
+}
+
+export interface ProhibitedPedZoneDef {
+  id: string;
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+}
+
+export interface EnterCarZoneDef {
+  x: number;
+  z: number;
+  rotY: number;
+  radius: number;
+}
+
 export interface ChapterInfo {
   id: number;
   titleUz: string;
   subtitleUz: string;
   startLevel: number;
   endLevel: number;
+  modeTag?: LevelMode;
 }
 
 export interface LevelConfig {
   id: number;
   chapter: number;
+  levelMode?: LevelMode;
   titleUz: string;
   subtitleUz: string;
   objectiveUz: string;
@@ -682,6 +746,7 @@ export interface LevelConfig {
   fuelStart?: number;
   defaultSpeedLimit: number;
   spawn: { x: number; z: number; rotY: number };
+  pedestrianSpawn?: { x: number; z: number; rotY: number };
   finish: { x: number; z: number; radius: number };
   gpsWaypoints?: Array<{ x: number; z: number }>;
   checkpoints?: CheckpointDef[];
@@ -689,6 +754,7 @@ export interface LevelConfig {
   roundabout?: RoundaboutDef;
   signs: SignPlacement[];
   trafficLights: TrafficLightDef[];
+  pedestrianLights?: PedestrianLightDef[];
   crosswalks: CrosswalkDef[];
   stopZones: StopZoneDef[];
   turnZones: TurnZoneDef[];
@@ -701,6 +767,14 @@ export interface LevelConfig {
   trafficOfficers?: TrafficOfficerDef[];
   emergencyPaths?: EmergencyPathDef[];
   serviceStations?: ServiceStationDef[];
+  railings?: SidewalkRailingDef[];
+  parkedHazards?: ParkedHazardDef[];
+  prohibitedPedZones?: ProhibitedPedZoneDef[];
+  enterCarZone?: EnterCarZoneDef;
+  requireLookBothWays?: boolean;
+  requireVestAtNight?: boolean;
+  warnRunningOnCrosswalk?: boolean;
+  isResidentialZone?: boolean;
   quizOrbs: QuizOrbDef[];
   npcPaths: NpcPathDef[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -748,6 +822,11 @@ export interface SaveData {
   questClaimed: Record<DailyQuestId, boolean>;
   unlockedAchievements: AchievementId[];
   driverTitleUz: string;
+  wrongQuizIds: string[];
+  passedTickets: number[];
+  theoryExamPassed: boolean;
+  autodromePassed: boolean;
+  autodromeCompletedExercises: AutodromeExerciseId[];
 }
 
 export interface GameHandle {
@@ -784,10 +863,17 @@ export interface GameHandle {
     violations: number;
     stars: number;
     offRoad: boolean;
+    avatarMode?: ActiveAvatarMode;
+    levelMode?: LevelMode;
+    vestOn?: boolean;
+    lookedLeft?: boolean;
+    lookedRight?: boolean;
+    nearEnterCar?: boolean;
   };
   sim(seconds: number): void;
   startLevel(levelId: number): void;
   startFreeRoam(): void;
+  startAutodrome?(exercise?: AutodromeExerciseId | 'all'): void;
   teleportToFinish(): void;
   pause(): void;
   resume(): void;

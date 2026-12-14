@@ -42,6 +42,22 @@ export function getLawExplanationUz(violationId: string): string {
       return 'Yoqilg‘i tugashidan oldin 6.3 AYOQSH servis belgisiga e’tibor berib yonilg‘i quyish lozim.';
     case 'timeout':
       return 'Yo‘nalishni xavfsiz va o‘z vaqtida rejalashtirish samarali shahar haydash ko‘nikmasining bir qismidir.';
+    case 'jaywalking':
+      return 'YHQ 19-bandi: Piyodalar yo‘lning qatnov qismini faqat belgilangan piyodalar o‘tish joyidan (zebra) kesib o‘tishlari shart.';
+    case 'ped_red_light':
+      return 'YHQ 20-bandi: Piyodalar svetoforining qizil chirog‘ida yo‘lga chiqish qat’iyan taqiqlanadi — yashil piyoda ishorasini kuting.';
+    case 'ped_running':
+      return 'Yo‘ldan yugurib o‘tishda haydovchi sizni kech payqashi yoki sirpanib yiqilish xavfi yuqori; tinch, barqaror qadamda o‘ting.';
+    case 'ped_no_look':
+      return 'Tartibga solinmagan o‘tish joyiga chiqishdan oldin avval chapga (Q), so‘ng o‘ngga (E) qarab mashinalar to‘xtaganiga ishonch hosil qiling.';
+    case 'ped_blind_spot':
+      return 'To‘xtab turgan avtobus yoki mashina ortidan yo‘lga chiqish haydovchining ko‘rish maydonini yopadi va eng xavfli YTH sabablaridan biridir.';
+    case 'ped_prohibited':
+      return '3.10 «Piyodalar harakati taqiqlangan» belgisi o‘rnatilgan hududda piyodalar yurishi man etiladi — zebra yoki yer osti o‘tish joyidan foydalaning.';
+    case 'ped_no_vest':
+      return 'YHQ 19-bandi: Qorong‘i vaqtda nur qaytaruvchi jilet (V) kiyish piyodaning haydovchiga ko‘rinish masofasini 30 metrdan 150 metrgacha oshiradi.';
+    case 'ped_npc_hit':
+      return 'Harakatlanayotgan avtomobil oldiga to‘satdan chiqish hayot uchun o‘ta xavfli — doim xavfsiz masofa va o‘tish joyidan foydalaning.';
     default:
       return 'O‘zbekiston Respublikasi Yo‘l harakati qoidalariga qat’iy amal qilish barcha ishtirokchilar xavfsizligini ta’minlaydi.';
   }

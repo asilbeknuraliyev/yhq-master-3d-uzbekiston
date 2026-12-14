@@ -1,5 +1,27 @@
-import { QuizQuestion, SignType } from '../types';
+import { QuizQuestion, QuizTopic, SignType } from '../types';
 import { getSignImagePath } from './signs';
+
+function inferQuizTopic(id: string, questionUz: string, signType?: SignType): QuizTopic {
+  const lowerId = id.toLowerCase();
+  const lowerQ = questionUz.toLowerCase();
+  if (lowerId.includes('first_aid') || lowerId.includes('tech') || lowerQ.includes('tibbiy') || lowerQ.includes('shina') || lowerQ.includes('o‘t o‘chirgich') || lowerQ.includes('tormoz tizimi') || lowerQ.includes('shatakka')) {
+    return 'first_aid_tech';
+  }
+  if (lowerId.includes('ped') || lowerQ.includes('piyoda') || lowerQ.includes('trotuar') || lowerQ.includes('zebra') || lowerQ.includes('jilet')) {
+    return 'pedestrians';
+  }
+  if (lowerId.includes('light') || lowerId.includes('officer') || lowerId.includes('svetofor') || lowerQ.includes('svetofor') || lowerQ.includes('tartibga soluvchi') || lowerQ.includes('tayoqcha') || lowerQ.includes('chirog‘i')) {
+    return 'lights_officer';
+  }
+  if (lowerId.includes('speed') || lowerId.includes('overtak') || lowerId.includes('park') || lowerId.includes('stop_rule') || lowerQ.includes('tezlik') || lowerQ.includes('quvib o‘tish') || lowerQ.includes('to‘xtab turish') || lowerQ.includes('avtomagistral')) {
+    return 'speed_overtaking';
+  }
+  if (lowerId.includes('inter') || lowerId.includes('round') || lowerId.includes('priority') || lowerId.includes('main_road') || lowerId.includes('give_way') || lowerId.includes('tram') || lowerQ.includes('chorraha') || lowerQ.includes('aylanma') || lowerQ.includes('imtiyoz') || lowerQ.includes('o‘ng qo‘l') || lowerQ.includes('chapga burilish')) {
+    return 'intersections';
+  }
+  if (signType) return 'signs';
+  return 'signs';
+}
 
 function q(
   id: string,
@@ -7,12 +29,14 @@ function q(
   options: string[],
   correctIndex: number,
   explanationUz: string,
-  signType?: SignType
+  signType?: SignType,
+  explicitTopic?: QuizTopic
 ): QuizQuestion {
   return {
     id,
     signType,
     signImage: signType ? getSignImagePath(signType) : undefined,
+    topic: explicitTopic ?? inferQuizTopic(id, questionUz, signType),
     questionUz,
     options,
     correctIndex,
@@ -21,10 +45,11 @@ function q(
 }
 
 /**
- * Comprehensive Uzbekistan Driver's License ("Prava") YHQ Quiz Bank — 88 unique questions!
+ * Comprehensive Uzbekistan Driver's License ("Prava") YHQ Quiz Bank — 164 unique questions!
  * Covers all 7 official sign categories (with real SVG sign images from public/signs/),
- * traffic lights, YPX officer gestures, pedestrian rules, speed limits, priority,
- * overtaking, parking, emergency vehicles, railway crossings, and safe weather driving.
+ * road markings, intersection priority, traffic lights, YPX officer gestures, pedestrian rules,
+ * speed limits, overtaking, parking, emergency vehicles, railway crossings, first aid basics,
+ * and technical vehicle requirements.
  */
 export const QUIZ_BANK: QuizQuestion[] = [
   // ================= 1-GURUH: OGOHLANTIRUVCHI BELGILAR =================
@@ -1285,7 +1310,763 @@ export const QUIZ_BANK: QuizQuestion[] = [
     0,
     'Keskin gaz va keskin tormozsiz silliq haydash xavfsizlikni oshiradi va avtomobil resursini asraydi.',
   ),
+
+  // ================= PIYODALAR QOIDALARI (28 TA YANGI SAVOL) =================
+  q(
+    'q_ped_rule_sidewalk',
+    'Piyodalar shahar ko‘chasida qayerdan harakatlanishlari shart?',
+    [
+      'Faqat trotuar yoki piyodalar yo‘lkasidan',
+      'Avtomobil yo‘lining markazidan',
+      'Avtobus bo‘lagining o‘rtasidan',
+      'Xohlagan joydan',
+    ],
+    0,
+    'O‘zbekiston YHQ 19-bandiga ko‘ra, piyodalar trotuar yoki piyodalar yo‘lkasidan yurishlari shart.',
+    'pedestrian_path'
+  ),
+  q(
+    'q_ped_rule_no_sidewalk_direction',
+    'Agar qishloq yo‘lida trotuar bo‘lmasa, piyoda yo‘l chetidan qaysi yo‘nalishda yurishi kerak?',
+    [
+      'Transport harakatiga qarama-qarshi yo‘nalishda (mashinalarni ko‘rib turish uchun)',
+      'Transport bilan bir xil yo‘nalishda',
+      'Yo‘lning qoq o‘rtasidan',
+      'Faqat yugurib o‘tish kerak',
+    ],
+    0,
+    'Trotuar bo‘lmaganda transport oqimiga qarama-qarshi tomondan yurish yaqinlashayotgan mashinani o‘z vaqtida ko‘rish imkonini beradi.',
+    'pedestrian_warn'
+  ),
+  q(
+    'q_ped_rule_look_order',
+    'Ikki tomonlama yo‘lni zebradan kesib o‘tishdan oldin piyoda qaysi tartibda qarashi kerak?',
+    [
+      'Avval chapga, yo‘l o‘rtasiga yetgach esa o‘ngga',
+      'Faqat o‘ngga qarash yetarli',
+      'Faqat oldinga qarab tez yugurib o‘tish',
+      'Telefon ekraniga qarab o‘tish',
+    ],
+    0,
+    'O‘ng tomonlama harakatda birinchi bo‘lakdan mashinalar chapdan, ikkinchi yarmidan esa o‘ngdan keladi — avval chapga, so‘ng o‘ngga qarang.',
+    'pedestrian'
+  ),
+  q(
+    'q_ped_rule_bus_cross',
+    'Avtobusdan tushgandan keyin yo‘lni kesib o‘tishning eng xavfsiz usuli qaysi?',
+    [
+      'Avtobus jo‘nab ketishini kutish yoki eng yaqin piyodalar o‘tish joyidan (zebra) o‘tish',
+      'Avtobusning oldidan yugurib o‘tish',
+      'Avtobusning orqasidan darhol chiqib ketish',
+      'Avtobus eshigi oldida yo‘l o‘rtasida turish',
+    ],
+    0,
+    'To‘xtab turgan avtobus har ikki tomondan ko‘rinishni yopadi; avtobus ketgach yoki zebradan o‘tish eng xavfsizdir.',
+    'bus_lane'
+  ),
+  q(
+    'q_ped_rule_running_zebra',
+    'Nima uchun piyodalar o‘tish joyidan yugurib o‘tish xavfli hisoblanadi?',
+    [
+      'Haydovchi sizni kech payqab tormoz berishga ulgurmasligi va sirpanib yiqilish xavfi borligi uchun',
+      'Yugurish asfaltga zarar yetkazgani uchun',
+      'Piyodalar svetofori o‘chib qolgani uchun',
+    ],
+    0,
+    'Yugurayotgan piyoda yo‘lga kutilmaganda chiqib qoladi; tinch va barqaror qadam haydovchiga reaksiyaga vaqt beradi.',
+    'pedestrian'
+  ),
+  q(
+    'q_ped_rule_green_man',
+    'Piyodalar svetoforida miltillovchi yashil chiroq yoqilganda trotuarda turgan piyoda nima qilishi kerak?',
+    [
+      'Yo‘lga chiqmasdan keyingi yashil chiroqni kutishi kerak',
+      'Yugurib o‘tishga ulgurishga harakat qilishi kerak',
+      'Qizil chiroq yonsa ham o‘tib ketishi kerak',
+    ],
+    0,
+    'Miltillovchi yashil chiroq ruxsat vaqti tugayotganini bildiradi — yangidan o‘tishni boshlamang.',
+    'traffic_light'
+  ),
+  q(
+    'q_ped_rule_red_man_finish',
+    'Agar piyoda yashil chiroqda o‘tishni boshlab, yo‘l o‘rtasida chiroq qizilga o‘zgarsa nima qiladi?',
+    [
+      'Xavfsizlik orolchasida (yoki ajratuvchi chiziqda) to‘xtab yashilni kutadi yoki xavfsiz bo‘lsa yakunlaydi',
+      'Orqaga yugurib qaytadi',
+      'Yo‘l o‘rtasida o‘tirib oladi',
+    ],
+    0,
+    'Yo‘l o‘rtasida qolgan piyoda xavfsizlik orolchasida kutishi, orolcha bo‘lmasa xavfsiz tarzda o‘tishni yakunlashi lozim.',
+    'traffic_light'
+  ),
+  q(
+    'q_ped_rule_night_vest',
+    'Kechasi nur qaytaruvchi jilet (yoki element) kiygan piyoda haydovchiga qancha masofadan ko‘rinadi?',
+    [
+      '130–150 metrgacha (oddiy qora kiyimda esa atigi 25–30 metr)',
+      'Faqat 5 metrdan',
+      'Hech qanday farqi yo‘q',
+    ],
+    0,
+    'Nur qaytaruvchi jilet fara nurini qaytarib piyodani 5 baravar uzoqroqdan ko‘rinadigan qiladi.',
+    'pedestrian_warn'
+  ),
+  q(
+    'q_ped_rule_rain_margin',
+    'Yomg‘irli yoki qorli ob-havoda piyoda yo‘ldan o‘tishda nimaga alohida e’tibor berishi shart?',
+    [
+      'Ho‘l asfaltda mashinaning tormoz yo‘li 2 baravar uzayadi — mashinalar to‘liq to‘xtaganiga ishonch hosil qiling',
+      'Soyabonni ko‘z oldiga tushirib tez yuring',
+      'Yomg‘irda mashinalar tezroq to‘xtaydi',
+    ],
+    0,
+    'Ho‘l va sirpanchiq yo‘lda avtomobillar uzoqroq masofada to‘xtaydi, soyabon esa ko‘rish burchagini yopmasligi kerak.',
+    'slippery_road'
+  ),
+  q(
+    'q_ped_rule_headphones',
+    'Yo‘lni kesib o‘tayotganda quloqchin (naushnik) va telefondan foydalanish qanday xavf tug‘diradi?',
+    [
+      'Yaqinlashayotgan mashina, sirena yoki signal ovozini eshitmaslik va e’tiborning chalg‘ishiga olib keladi',
+      'Hech qanday xavfi yo‘q',
+      'Faqat tunda taqiqlanadi',
+    ],
+    0,
+    'O‘zbekiston YHQ ga binoan piyoda yo‘ldan o‘tayotganda telefon, video ko‘rish yoki chalg‘ituvchi vositalardan foydalanmasligi shart.',
+    'pedestrian'
+  ),
+  q(
+    'q_ped_rule_sign_310',
+    '3.10 «Piyodalar harakati taqiqlangan» belgisi o‘rnatilgan joyda piyoda nima qilishi kerak?',
+    [
+      'Ushbu hududga kirmaslik va ruxsat etilgan o‘tish joyi / trotuardan aylanib o‘tish',
+      'Tez yugurib o‘tib ketish',
+      'Faqat guruh bo‘lib o‘tish',
+    ],
+    0,
+    '3.10 belgisi o‘ta xavfli yo‘l qismlari, estakada va tezkor trassalarda piyodalar harakatini qat’iyan taqiqlaydi.',
+    'no_pedestrians'
+  ),
+  q(
+    'q_ped_rule_underpass',
+    '5.17.1 «Yer osti piyodalar o‘tish joyi» mavjud ko‘chada yo‘lning ustidan kesib o‘tish mumkinmi?',
+    [
+      'Yo‘q, yer osti yoki yer usti o‘tish joyi bor joyda faqat undan foydalanish shart',
+      'Ha, agar mashinalar kam bo‘lsa',
+      'Faqat kechasi ruxsat etiladi',
+    ],
+    0,
+    'Yer osti o‘tish joyi eng yuqori xavfsizlikni ta’minlaydi — uning ustidan yo‘lni kesib o‘tish qoidabuzarlikdir.',
+    'underpass'
+  ),
+  q(
+    'q_ped_rule_railing',
+    'Trotuar chetidagi metall to‘siqlardan (panjaralardan) sakrab o‘tib yo‘lni kesib o‘tish mumkinmi?',
+    [
+      'Qat’iyan taqiqlanadi — to‘siqlar aynan xavfli joyda piyodalarni himoya qilish uchun o‘rnatilgan',
+      'Ha, agar shoshilayotgan bo‘lsangiz',
+      'Faqat yoshlar sakrashi mumkin',
+    ],
+    0,
+    'Himoya to‘siqlaridan oshib o‘tish kutilmagan to‘qnashuvga olib keladi va YHQ bo‘yicha jarimaga sabab bo‘ladi.',
+    'no_pedestrians'
+  ),
+  q(
+    'q_ped_rule_parked_car',
+    'To‘xtab turgan mashina yoki yuk mashinasi ortidan yo‘lga chiqish nima uchun xavfli?',
+    [
+      'Kelayotgan haydovchi sizni ko‘rmaydi, siz esa uni oxirgi soniyadagina ko‘rasiz',
+      'To‘xtab turgan mashina signal chaladi',
+      'Buning hech qanday xavfi yo‘q',
+    ],
+    0,
+    'Ko‘rinmaydigan zona («o‘lik zona») piyodalar bilan bog‘liq YTH larning eng keng tarqalgan sababidir.',
+    'school'
+  ),
+  q(
+    'q_ped_rule_residential_538',
+    '5.38 «Turar-joy dahasi» (hovli) hududida piyodalarning huquqi qanday?',
+    [
+      'Piyodalar ham trotuarda, ham qatnov qismida ustunlikka ega, ammo transportga asossiz xalaqit bermasligi kerak',
+      'Piyodalarga hovlida yurish taqiqlangan',
+      'Avtomobillar 60 km/soatda yurishi mumkin',
+    ],
+    0,
+    'Turar-joy dahasida maksimal tezlik 20 km/soat bo‘lib, piyodalar ustunlikka ega.',
+    'residential_zone'
+  ),
+  q(
+    'q_ped_rule_emergency_ped',
+    'Ko‘k-qizil mayoqcha va sirena yoqqan Tez Yordam yaqinlashayotganda piyoda nima qilishi kerak?',
+    [
+      'Hatto yashil chiroq bo‘lsa ham yo‘lga chiqmaslik, yo‘lda bo‘lsa tezda chetga chiqib yo‘l bo‘shatish',
+      'Zebrada to‘xtab qolish',
+      'Tez Yordamdan oldin yugurib o‘tish',
+    ],
+    0,
+    'YHQ 21-bandi: Piyodalar maxsus tovush va mayoqcha yoqqan transport vositalariga zudlik bilan yo‘l berishlari shart.',
+    'hospital'
+  ),
+  q(
+    'q_ped_rule_multi_lane',
+    'Ko‘p bo‘lakli yo‘lda birinchi bo‘lakdagi mashina sizga yo‘l berib to‘xtasa, nima qilish kerak?',
+    [
+      'Keyingi bo‘lakdan boshqa mashina to‘xtamasdan kelmayotganini albatta qarab tekshirish',
+      'Qaramasdan yugurib o‘tib ketish',
+      'Faqat birinchi mashinaga rahmat aytib oldinga yurish',
+    ],
+    0,
+    'Birinchi mashina keyingi qatordagi mashinani to‘sib qo‘yishi mumkin — har bir qatorni alohida tekshirib o‘ting.',
+    'pedestrian'
+  ),
+  q(
+    'q_ped_rule_angle',
+    'Piyodalar o‘tish joyida yo‘lni qaysi burchak ostida kesib o‘tish to‘g‘ri?',
+    [
+      'Yo‘l chetiga tik (to‘g‘ri burchak ostida — eng qisqa masofada)',
+      'Diagonal (qiyshiq) bo‘ylab uzoq yurib',
+      'Ilonizi qilib',
+    ],
+    0,
+    'Yo‘lni to‘g‘ri burchak ostida kesib o‘tish qatnov qismida bo‘lish vaqtini minimallashtiradi.',
+    'pedestrian'
+  ),
+  q(
+    'q_ped_rule_highway',
+    '5.1 «Avtomagistral» da piyodalarning harakatlanishiga ruxsat beriladimi?',
+    [
+      'Qat’iyan taqiqlanadi — avtomagistral faqat tezkor transport vositalari uchundir',
+      'Ha, chetki bo‘lakdan yurish mumkin',
+      'Faqat kunduzi ruxsat etiladi',
+    ],
+    0,
+    'Avtomagistrallarda tezlik 100 km/soatgacha yetadi, shuning uchun piyodalar harakati qat’iyan man etiladi.',
+    'highway'
+  ),
+  q(
+    'q_ped_rule_blind_sign',
+    '7.15 «Ko‘zi ojiz piyodalar» qo‘shimcha belgisi nimani bildiradi?',
+    [
+      'Ushbu o‘tish joyidan ko‘zi ojiz insonlar foydalanadi — oq hassa ko‘targan piyodaga istalgan joyda yo‘l berish shart',
+      'Tungi chiroqlar o‘chirilganini',
+      'Faqat velosipedlar o‘tishini',
+    ],
+    0,
+    'Oq hassa bilan ishora bergan ko‘zi ojiz piyodaga haydovchilar har qanday vaziyatda yo‘l berishlari majburiy.',
+    'blind_pedestrians'
+  ),
+  q(
+    'q_ped_rule_child_hand',
+    'Yosh bolalar bilan yo‘lni kesib o‘tishda eng to‘g‘ri xavfsizlik qoidasi qaysi?',
+    [
+      'Bolaning bilagidan mahkam ushlab, tinch yurib o‘tish',
+      'Bolani oldindan yugurtirib yuborish',
+      'Bolani yolg‘iz qoldirib o‘tish',
+    ],
+    0,
+    'Bilakdan ushlash bolaning kutilmaganda qo‘ldan chiqib yo‘lga yugurib ketishini oldini oladi.',
+    'school'
+  ),
+  q(
+    'q_ped_rule_bike_path',
+    '4.4 «Velosiped yo‘lkasi» bo‘ylab piyodalar yurishi mumkinmi?',
+    [
+      'Agar yonida trotuar bo‘lsa, piyodalar velosiped yo‘lkasidan yurmasliklari kerak',
+      'Ha, velosiped yo‘lkasi piyodalar uchun',
+      'Faqat yuguruvchilar uchun',
+    ],
+    0,
+    '4.4 belgisi velosipedchilar uchun ajratilgan; trotuar bor joyda piyodalar trotuardan yurishlari shart.',
+    'bike_path'
+  ),
+  q(
+    'q_ped_rule_officer_ped',
+    'Chorrahada YPX tartibga soluvchisi tayoqchasini yuqoriga ko‘targanda piyodalar nima qilishi kerak?',
+    [
+      'Barcha yo‘nalishlarda harakat to‘xtaydi — piyodalar ham yo‘lga chiqmasdan kutishlari shart',
+      'Piyodalar darhol o‘tishi mumkin',
+      'Bu ishora faqat yuk mashinalari uchun',
+    ],
+    0,
+    'YPX xodimining ko‘tarilgan tayoqchasi barcha haydovchilar va piyodalar uchun majburiy TO‘XTASH ishorasidir.',
+    'traffic_light'
+  ),
+  q(
+    'q_ped_rule_railway_ped',
+    'Temir yo‘l kesishmasida shlagbaum yopiq va qizil chiroq miltillayotganda piyoda o‘tsa bo‘ladimi?',
+    [
+      'Qat’iyan taqiqlanadi — poyezd katta tezlikda kelishi va darhol to‘xtay olmasligi mumkin',
+      'Ha, agar poyezd uzoqda ko‘rinsa',
+      'Shlagbaum tagidan egilib o‘tish mumkin',
+    ],
+    0,
+    'Poyezdning tormoz yo‘li 800–1000 metrgacha yetadi; yopiq shlagbaumda o‘tish hayot uchun o‘ta xavfli.',
+    'railway_crossing'
+  ),
+  q(
+    'q_ped_rule_dark_clothes',
+    'Kechqurun yo‘l chetida piyoda qaysi rangdagi kiyimda eng yaxshi ko‘rinadi?',
+    [
+      'Yorqin oq/sariq kiyim va nur qaytaruvchi jiletda',
+      'To‘q qora kiyimda',
+      'To‘q ko‘k kiyimda',
+    ],
+    0,
+    'Och rangli kiyim va nur qaytaruvchi chiziqlar tungi ko‘rinishni keskin yaxshilaydi.',
+    'pedestrian_warn'
+  ),
+  q(
+    'q_ped_rule_eye_contact',
+    'Tartibga solinmagan zebraga qadam qo‘yishdan oldin eng yaxshi odat nima?',
+    [
+      'Haydovchi sizni ko‘rganiga va mashina tezligini pasaytirib to‘xtayotganiga ishonch hosil qilish',
+      'Haydovchiga qaramasdan darhol yugurib chiqish',
+      'Mashina oldida qo‘l silkitib sakrash',
+    ],
+    0,
+    'Haydovchi bilan ko‘z aloqasi va mashina sekinlashayotganini tasdiqlash eng ishonchli xavfsizlik kafolatidir.',
+    'pedestrian'
+  ),
+  q(
+    'q_ped_rule_curb_distance',
+    'Svetoforning yashil chirog‘ini kutayotgan piyoda bordyurdan qanday masofada turishi ma’qul?',
+    [
+      'Bordyur chetidan kamida 0.5–1 metr ichkarida (trotuarda)',
+      'Asfaltning birinchi qatorida',
+      'Bordyurning qirrasida osilib',
+    ],
+    0,
+    'Bordyurdan biroz ichkarida turish burilayotgan mashinalar yoki yomg‘ir sachrashidan himoya qiladi.',
+    'pedestrian_path'
+  ),
+  q(
+    'q_ped_rule_hybrid_seatbelt',
+    'Piyoda avtoturargohga borib avtomobilga o‘tirgandan so‘ng harakatni boshlashdan oldin birinchi nima qiladi?',
+    [
+      'Xavfsizlik kamarini (B) taqadi, ko‘zgularni tekshiradi va xavfsiz yo‘lga chiqadi',
+      'Kamarsiz darhol maksimal gaz bosadi',
+      'Avtomobil chiroqlarini o‘chirib yuradi',
+    ],
+    0,
+    'YHQ 9-bandiga binoan harakatni boshlashdan oldin haydovchi va yo‘lovchilar xavfsizlik kamarini taqishlari shart.',
+    'parking',
+    'pedestrians'
+  ),
+
+  // ================= YO‘L CHIZIQLARI (ROAD MARKINGS) =================
+  q(
+    'q_marking_double_solid_13',
+    'To‘rt va undan ortiq bo‘lakli yo‘l o‘rtasidagi 1.3 qo‘shaloq sidirg‘a oq chiziqni bosib o‘tishga ruxsat etiladimi?',
+    [
+      'Qat’iyan taqiqlanadi — u qarama-qarshi transport oqimlarini ajratadi',
+      'Faqat tez yuruvchi mashinalar quvib o‘tishda bosishi mumkin',
+      'Tungi vaqtda qayrilib olish uchun ruxsat etiladi',
+      'Faqat chapga burilishda bosish mumkin',
+    ],
+    0,
+    '1.3 qo‘shaloq sidirg‘a chiziqni hech qanday holatda kesib o‘tish yoki ustidan yurish mumkin emas.',
+    'no_overtaking',
+    'signs'
+  ),
+  q(
+    'q_marking_mixed_111',
+    '1.11 aralash chiziqni (bir tomoni sidirg‘a, ikkinchi tomoni uzuq-uzuq) qaysi tomondan kesib o‘tishga ruxsat etiladi?',
+    [
+      'Faqat uzuq-uzuq chiziq tomonidan (yoki quvib o‘tishni yakunlayotganda)',
+      'Faqat sidirg‘a chiziq tomonidan',
+      'Har ikki tomondan erkin kesib o‘tish mumkin',
+      'Hech qaysi tomondan kesib o‘tib bo‘lmaydi',
+    ],
+    0,
+    '1.11 chizig‘ini faqat uzuq-uzuq tomonidan kesib o‘tish mumkin; sidirg‘a tomondan faqat quvib o‘tishni tugatishda qaytishga ruxsat etiladi.',
+    'no_overtaking',
+    'signs'
+  ),
+  q(
+    'q_marking_yellow_14',
+    'Yo‘l qatnov qismining chetiga yoki bordyurga chizilgan 1.4 sidirg‘a sariq chiziq nimani bildiradi?',
+    [
+      'Ushbu joyda transport vositalarining to‘xtashi va to‘xtab turishi taqiqlanadi',
+      'Faqat yuk mashinalari to‘xtashi mumkin',
+      'Avtobuslar uchun tezkor yo‘lak',
+      'Bepul avtoturargoh hududi',
+    ],
+    0,
+    '1.4 sidirg‘a sariq chiziq 3.27 «To‘xtash taqiqlangan» belgisi bilan birga yoki mustaqil holda to‘xtashni taqiqlaydi.',
+    'no_stopping',
+    'speed_overtaking'
+  ),
+  q(
+    'q_marking_stop_line_112',
+    '1.12 «To‘xtash chizig‘i» (STOP-liniya) oldida qaysi holatda to‘xtash majburiy?',
+    [
+      'Svetofor qizil bo‘lganda, 2.5 «STOP» belgisi yoki tartibga soluvchi taqiqlovchi ishora berganda',
+      'Faqat piyodalar ko‘ringanda',
+      'Faqat tunda',
+      'Hech qachon to‘xtash shart emas',
+    ],
+    0,
+    '1.12 to‘xtash chizig‘i oldida mashinaning old bamperi chiziqdan o‘tmasdan to‘xtashi shart.',
+    'stop',
+    'lights_officer'
+  ),
+  q(
+    'q_marking_dashed_15',
+    '1.5 uzuq-uzuq oq chiziq nimani anglatadi?',
+    [
+      'Yo‘laklar chegarasini belgilaydi va uni xavfsiz holda har ikki tomondan kesib o‘tish mumkin',
+      'Qat’iyan kesib o‘tish taqiqlangan chegara',
+      'Faqat tramvay yo‘li chegarasi',
+      'Velosipedlar yo‘lagi',
+    ],
+    0,
+    '1.5 uzuq-uzuq chiziq bo‘laklarni ajratadi va burilish chirog‘ini yoqib, xavfsizlikka ishonch hosil qilgach kesib o‘tish mumkin.',
+    'straight_only',
+    'signs'
+  ),
+
+  // ================= CHORRAHALAR VA IMTIYOZ =================
+  q(
+    'q_inter_right_hand_rule',
+    'Teng ahamiyatli tartibga solinmagan chorrahada ikki avtomobilning yo‘li kesishsa, qaysi haydovchi yo‘l berishi shart?',
+    [
+      'O‘ng tomonidan yaqinlashayotgan transport vositasiga yo‘l berishi shart («o‘ng qo‘l qoidasi»)',
+      'Chap tomonidan kelayotgan transportga',
+      'Kattaroq avtomobil doim birinchi o‘tadi',
+      'Tezligi yuqori bo‘lgan mashina birinchi o‘tadi',
+    ],
+    0,
+    'Teng ahamiyatli yo‘llar kesishmasida haydovchi o‘ngdan yaqinlashayotgan transport vositasiga yo‘l berishi shart.',
+    'intersection_warn',
+    'intersections'
+  ),
+  q(
+    'q_inter_left_turn_yield',
+    'Svetoforning yashil chirog‘ida chapga burilayotgan yoki qayrilib olayotgan haydovchi kimga yo‘l berishi kerak?',
+    [
+      'Qarama-qarshi yo‘nalishdan to‘g‘riga va o‘ngga harakatlanayotgan transport vositalariga',
+      'Hech kimga — yashil chiroq to‘liq ustunlik beradi',
+      'Faqat orqadan kelayotgan mashinalarga',
+      'Faqat yuk avtomobillariga',
+    ],
+    0,
+    'Chapga burilishda qarama-qarshi kelib to‘g‘riga yurayotgan yoki o‘ngga burilayotgan transportga yo‘l berish majburiy.',
+    'turn_left',
+    'intersections'
+  ),
+  q(
+    'q_inter_tram_priority',
+    'Teng ahamiyatli chorrahada tramvay va yengil avtomobil bir vaqtda yaqinlashsa, kim ustunlikka ega?',
+    [
+      'Tramvay harakat yo‘nalishidan qat’i nazar ustunlikka ega',
+      'Yengil avtomobil o‘ng tomondan kelsa ustunlikka ega',
+      'Kim tezroq bo‘lsa o‘sha o‘tadi',
+      'Tramvay har doim yengil mashinaga yo‘l beradi',
+    ],
+    0,
+    'Teng huquqli sharoitda relsli transport (tramvay) relssiz transport vositalariga nisbatan ustunlikka ega.',
+    'intersection_warn',
+    'intersections'
+  ),
+  q(
+    'q_inter_roundabout_exit',
+    'Aylanma harakatlanish (4.3) chorrahasidan chiqishda haydovchi qaysi bo‘lakni egallashi lozim?',
+    [
+      'O‘ng burilish chirog‘ini yoqib, chetki o‘ng bo‘lakdan chiqishi',
+      'Ichki chap bo‘lakdan to‘g‘ridan-to‘g‘ri kesib chiqishi',
+      'Chiroq yoqmasdan istalgan bo‘lakdan chiqishi',
+      'Aylanma ichida to‘xtab kutishi',
+    ],
+    0,
+    'Aylanma harakatdan chiqishda o‘ng bo‘lakka o‘tib, o‘ng burilish chirog‘ini yoqib chiqish xavfsiz va qonuniydir.',
+    'roundabout',
+    'intersections'
+  ),
+  q(
+    'q_inter_yellow_gridlock',
+    'Oldinda tirbandlik yuzaga kelgan bo‘lsa, svetofor yashil bo‘lganda chorrahaga kirishga ruxsat etiladimi?',
+    [
+      'Taqiqlanadi — agar chorrahada to‘xtab qolib ko‘ndalang transportga xalaqit beradigan bo‘lsangiz',
+      'Ha, yashil chiroqda har qanday holatda kirish mumkin',
+      'Faqat signal chalib kirish mumkin',
+      'Faqat kunduzi ruxsat etiladi',
+    ],
+    0,
+    'YHQ: Tirbandlik tufayli chorrahada to‘xtab, boshqa yo‘nalishdagi transportga to‘siq tug‘dirish taqiqlanadi.',
+    'traffic_light',
+    'intersections'
+  ),
+
+  // ================= SVETOFOR VA YPX TARTIBGA SOLUVCHISI =================
+  q(
+    'q_officer_right_arm_forward',
+    'YPX tartibga soluvchisi sizga chap yoni bilan turib, o‘ng qo‘lini oldinga cho‘zgan bo‘lsa, qaysi yo‘nalishlarda harakatlanish mumkin?',
+    [
+      'Barcha yo‘nalishlarda (to‘g‘riga, o‘ngga, chapga va qayrilib olish)',
+      'Faqat o‘ngga burilish',
+      'Harakat qat’iyan taqiqlangan',
+      'Faqat to‘g‘riga',
+    ],
+    0,
+    'Tartibga soluvchining chap yoni sizga qaragan va o‘ng qo‘li oldinga cho‘zilgan bo‘lsa — barcha yo‘nalishlar ochiq!',
+    'traffic_light',
+    'lights_officer'
+  ),
+  q(
+    'q_officer_chest_back',
+    'YPX tartibga soluvchisi sizga ko‘kragi yoki orqasi bilan (qo‘llari tushirilgan yoki yon tomonga yozilgan) turgan bo‘lsa nima qilasiz?',
+    [
+      'Harakat taqiqlangan — to‘xtash chizig‘i oldida kutasiz',
+      'Faqat o‘ngga burilasiz',
+      'Tezlikni pasaytirib to‘g‘riga o‘tasiz',
+      'Signal chalib so‘raysiz',
+    ],
+    0,
+    'Tartibga soluvchining ko‘kragi va orqasi tomonidan harakatlanish barcha transport vositalari va piyodalarga taqiqlanadi.',
+    'traffic_light',
+    'lights_officer'
+  ),
+  q(
+    'q_officer_overrides_lights',
+    'Chorrahada svetofor yashil yonib turibdi, lekin YPX tartibga soluvchisi to‘xtash ishorasini bermoqda. Qaysi biriga bo‘ysunasiz?',
+    [
+      'YPX tartibga soluvchisining ishorasiga (u svetofor va belgilardan ustun)',
+      'Svetoforning yashil chirog‘iga',
+      'Yo‘l belgilariga',
+      'Oldindagi haydovchiga qarab harakatlanasiz',
+    ],
+    0,
+    'Tartibga soluvchining signallari va farmoyishlari svetofor ishoralari, yo‘l belgilari hamda chiziqlaridan ustun turadi.',
+    'traffic_light',
+    'lights_officer'
+  ),
+  q(
+    'q_light_additional_arrow_red',
+    'Svetoforning asosiy qizil chirog‘i bilan birga qo‘shimcha o‘ngga yashil strelka yonsa, haydovchi qanday harakatlanadi?',
+    [
+      'Boshqa yo‘nalishlardan kelayotgan transport va piyodalarga yo‘l bergan holda o‘ngga burilishi mumkin',
+      'Yo‘l bermasdan ustunlik bilan o‘ngga buriladi',
+      'To‘liq to‘xtab, asosiy yashil chiroqni kutishi shart',
+      'Chapga ham burilishi mumkin',
+    ],
+    0,
+    'Asosiy qizil chiroq + qo‘shimcha yashil strelkada burilishga ruxsat etiladi, biroq boshqa yo‘nalishdagi transportga yo‘l berish shart.',
+    'turn_right',
+    'lights_officer'
+  ),
+
+  // ================= TO‘XTASH, TO‘XTAB TURISH VA TEZLIK =================
+  q(
+    'q_stop_rule_5m_crosswalk',
+    'Piyodalar o‘tish joyidan (zebradan) oldin necha metrgacha masofada to‘xtash va to‘xtab turish taqiqlanadi?',
+    [
+      '5 metrdan kam masofada (zebradan oldin)',
+      '1 metrdan kam masofada',
+      'Faqat zebraning ustida taqiqlanadi',
+      '20 metrdan kam masofada',
+    ],
+    0,
+    'YHQ: Piyodalar o‘tish joylarida va ulardan oldin 5 metrdan kam masofada to‘xtash haydovchilar ko‘rish maydonini to‘sgani uchun taqiqlanadi.',
+    'no_stopping',
+    'speed_overtaking'
+  ),
+  q(
+    'q_stop_rule_15m_busstop',
+    'Jamoat transporti bekatidan necha metr masofada boshqa avtomobillarning to‘xtab turishi taqiqlanadi?',
+    [
+      '15 metrdan kam masofada (agar avtobus harakatiga xalaqit bersa)',
+      '3 metrdan kam masofada',
+      '50 metrdan kam masofada',
+      'Bekat yonida cheklov yo‘q',
+    ],
+    0,
+    'Yo‘nalishli transport vositalari to‘xtash maydonchasidan 15 metrdan yaqin masofada to‘xtab turish taqiqlanadi.',
+    'no_parking',
+    'speed_overtaking'
+  ),
+  q(
+    'q_stop_rule_50m_railway',
+    'Temir yo‘l kesishmasiga necha metrdan yaqin masofada to‘xtab turish taqiqlanadi?',
+    [
+      '50 metrdan yaqin masofada',
+      '10 metrdan yaqin masofada',
+      '5 metrdan yaqin masofada',
+      '15 metrdan yaqin masofada',
+    ],
+    0,
+    'Temir yo‘l kesishmalariga 50 metrdan yaqin masofada to‘xtab turish xavfsizlik sababli qat’iyan taqiqlanadi.',
+    'railway_crossing',
+    'speed_overtaking'
+  ),
+  q(
+    'q_speed_city_tashkent_60',
+    'O‘zbekistonda aholi punktlarida (shahar va tuman markazlarida) yengil avtomobillar uchun umumiy maksimal tezlik qancha?',
+    [
+      '60 km/soat (maxsus belgilar boshqa tezlik ko‘rsatmagan bo‘lsa)',
+      '80 km/soat',
+      '90 km/soat',
+      '40 km/soat',
+    ],
+    0,
+    'O‘zbekiston Respublikasi YHQ ga muvofiq aholi punktlarida ruxsat etilgan maksimal tezlik 60 km/soat etib belgilangan.',
+    'speed_60',
+    'speed_overtaking'
+  ),
+  q(
+    'q_overtaking_forbidden_places',
+    'Quyidagi qaysi joyda quvib o‘tish qat’iyan taqiqlanadi?',
+    [
+      'Piyodalar o‘tish joyida, temir yo‘l kesishmasiga 100 m qolganda va ko‘rinish cheklangan tepalik oxirida',
+      'To‘g‘ri va keng ko‘rinadigan 1.5 uzuq-uzuq chiziqli yo‘lda',
+      'Kunduzi avtomagistralning chap bo‘lagida',
+      'Barcha holatlarda quvib o‘tish mumkin',
+    ],
+    0,
+    'Zebra, temir yo‘l kesishmasi oldi (100 m) va ko‘rinish cheklangan joylarda quvib o‘tish eng xavfli qoidabuzarlikdir.',
+    'no_overtaking',
+    'speed_overtaking'
+  ),
+
+  // ================= BIRINCHI TIBBIY YORDAM VA TEXNIK TALABLAR =================
+  q(
+    'q_first_aid_arterial_bleed',
+    'YTH da jabrlanuvchining qo‘l yoki oyog‘idan yorqin qizil qon otilib chiqayotgan (arterial qon ketish) bo‘lsa, birinchi nima qilinadi?',
+    [
+      'Jarohatdan yuqoriroq joyga mato ustidan qon to‘xtatuvchi jgut qo‘yilib, qo‘yilgan vaqt yozib qo‘yiladi',
+      'Jarohatni suv bilan yuvib ochiq qoldiriladi',
+      'Jgut jarohatdan pastroqqa bog‘lanadi',
+      'Hech narsa qilinmaydi',
+    ],
+    0,
+    'Arterial qon ketishda jgut jarohatdan yuqoriga (kiyim yoki mato ustidan) qo‘yiladi va aniq vaqti qayd etiladi.',
+    'first_aid',
+    'first_aid_tech'
+  ),
+  q(
+    'q_first_aid_tourniquet_time',
+    'Yozda (issiq havoda) qon to‘xtatuvchi jgutni uzluksiz maksimal qancha vaqt ushlab turish mumkin?',
+    [
+      'Ko‘pi bilan 1 soatgacha (qishda 30 daqiqagacha)',
+      '4 soatgacha',
+      '6 soatgacha',
+      'Vaqt chegarasi yo‘q',
+    ],
+    0,
+    'To‘qimalar nobud bo‘lmasligi uchun jgut yozda 1 soatdan, sovuqda 30 daqiqadan ortiq qoldirilmasligi kerak.',
+    'first_aid',
+    'first_aid_tech'
+  ),
+  q(
+    'q_first_aid_warning_triangle',
+    'Avariyaviy to‘xtash belgisi (uchburchak) aholi punktida va aholi punktidan tashqarida avtomobildan kamida necha metr uzoqlikka qo‘yiladi?',
+    [
+      'Aholi punktida kamida 15 m, aholi punktidan tashqarida kamida 30 m',
+      'Har joyda 3 metr uzoqlikka',
+      'Aholi punktida 5 m, tashqarida 10 m',
+      'Faqat avtomobil tomiga qo‘yiladi',
+    ],
+    0,
+    'YHQ: Avariyaviy to‘xtash belgisi shaharda kamida 15 m, tashqarida kamida 30 m masofaga qo‘yilishi shart.',
+    'roadworks',
+    'first_aid_tech'
+  ),
+  q(
+    'q_first_aid_unconscious_position',
+    'Hushsiz, lekin mustaqil nafas olayotgan jabrlanuvchini tez yordam kelguncha qanday holatda yotqizish xavfsiz?',
+    [
+      'Barqaror yonbosh holatida (nafas yo‘li to‘silib qolmasligi uchun)',
+      'Yuzini pastga qaratib',
+      'O‘tirg‘izib qo‘yish',
+      'Boshini baland ko‘tarib chalqancha',
+    ],
+    0,
+    'Yonbosh holat tilning orqaga ketib qolishi va nafas yo‘li tiqilishining oldini oladi.',
+    'hospital',
+    'first_aid_tech'
+  ),
+  q(
+    'q_tech_tire_tread_depth',
+    'Yengil avtomobil shinalari protektor naqshining ruxsat etilgan minimal qoldiq chuqurligi qancha?',
+    [
+      'Kamida 1.6 mm',
+      'Kamida 0.4 mm',
+      'Kamida 5.0 mm',
+      'Cheklov belgilanmagan',
+    ],
+    0,
+    'Yengil avtomobillarda protektor chuqurligi 1.6 mm dan kam bo‘lsa, tormoz yo‘li uzayadi va ekspluatatsiya taqiqlanadi.',
+    'slippery_road',
+    'first_aid_tech'
+  ),
+  q(
+    'q_tech_mandatory_kit',
+    'O‘zbekistonda har bir yengil avtomobilda qaysi majburiy xavfsizlik jihozlari bo‘lishi shart?',
+    [
+      'Tibbiy quticha (aptechka), o‘t o‘chirgich, avariyaviy to‘xtash belgisi va nur qaytaruvchi jilet',
+      'Faqat zaxira g‘ildirak',
+      'Faqat domkrat va kalitlar',
+      'Hech qanday majburiy jihoz talab qilinmaydi',
+    ],
+    0,
+    'YHQ bo‘yicha aptechka, o‘t o‘chirgich, avariyaviy uchburchak va nur qaytaruvchi jilet har bir mashinada bo‘lishi majburiy.',
+    'auto_service',
+    'first_aid_tech'
+  ),
+  q(
+    'q_tech_towing_speed',
+    'Nosoz mexanik transport vositasini shatakka olib (buksirovka qilib) harakatlanganda maksimal ruxsat etilgan tezlik qancha?',
+    [
+      '50 km/soatdan oshmasligi kerak',
+      '80 km/soatgacha',
+      '100 km/soatgacha',
+      '20 km/soatdan oshmasligi kerak',
+    ],
+    0,
+    'YHQ: Mexanik transport vositalarini shatakka olishda maksimal tezlik 50 km/soat etib cheklangan.',
+    'speed_50',
+    'first_aid_tech'
+  ),
+  q(
+    'q_tech_brake_steering_failure',
+    'Avtomobilning ishchi tormoz tizimi yoki rul boshqaruvi ishdan chiqqanda harakatni davom ettirish mumkinmi?',
+    [
+      'Qat’iyan taqiqlanadi — hatto ta’mirlash joyigacha ham o‘z yurishi bilan borish mumkin emas',
+      'Ha, avariya chirog‘ini yoqib 20 km/soatda borish mumkin',
+      'Faqat tunda borish mumkin',
+      'Faqat yaqin ustaxonagacha mumkin',
+    ],
+    0,
+    'Tormoz yoki rul nosozligida harakatni davom ettirish qat’iyan man etiladi — evakuator chaqirish lozim.',
+    'auto_service',
+    'first_aid_tech'
+  ),
+  q(
+    'q_tech_night_headlights_broken',
+    'Qorong‘i vaqtda yoki yetarli ko‘rinmaydigan sharoitda avtomobilning ikkala old farasi va orqa gabarit chiroqlari yonmay qolsa nima qilish kerak?',
+    [
+      'Harakatni davom ettirish taqiqlanadi — xavfsiz joyda to‘xtab nosozlikni bartaraf etish kerak',
+      'Faqat telefon chirog‘ini yoqib yurish mumkin',
+      'Tezlikni 40 km/soatga tushirib davom etish mumkin',
+      'Signal chalib yurish mumkin',
+    ],
+    0,
+    'Qorong‘i vaqtda faralar va orqa gabarit chiroqlari ishlamasa harakatlanish qat’iyan taqiqlanadi.',
+    'auto_service',
+    'first_aid_tech'
+  ),
 ];
+
+export const QUIZ_TOPIC_META: Array<{ id: QuizTopic; nameUz: string; icon: string }> = [
+  { id: 'signs', nameUz: 'Yo‘l belgilari va chiziqlar', icon: '🛑' },
+  { id: 'intersections', nameUz: 'Chorrahalar va imtiyoz', icon: '🔀' },
+  { id: 'lights_officer', nameUz: 'Svetofor va YPX xodimi', icon: '🚦' },
+  { id: 'speed_overtaking', nameUz: 'Tezlik, quvib o‘tish va to‘xtash', icon: '⚡' },
+  { id: 'pedestrians', nameUz: 'Piyodalar va xavfsizlik', icon: '🚶' },
+  { id: 'first_aid_tech', nameUz: 'Birinchi yordam va texnika', icon: '🩺' },
+];
+
+export const PRAVA_TICKET_COUNT = 10;
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -1320,12 +2101,119 @@ export function pickQuizQuestion(preferredSignType?: SignType, usedIds?: Set<str
     return picked;
   }
 
-  // Fallback if all 88 questions were answered in one marathon session
   refillDeck();
   return sessionDeck.pop() ?? QUIZ_BANK[0];
 }
 
 export function pickTheoryExamQuestions(count: number): QuizQuestion[] {
-  const shuffled = shuffleArray(QUIZ_BANK);
-  return shuffled.slice(0, Math.min(count, shuffled.length));
+  return pickOfficialPravaExam(count);
+}
+
+/**
+ * Generates an official-style 20-question YHXX Prava exam balanced across all 6 topics.
+ */
+export function pickOfficialPravaExam(count = 20): QuizQuestion[] {
+  const byTopic = new Map<QuizTopic, QuizQuestion[]>();
+  for (const meta of QUIZ_TOPIC_META) {
+    byTopic.set(
+      meta.id,
+      shuffleArray(QUIZ_BANK.filter((item) => item.topic === meta.id))
+    );
+  }
+
+  const picked: QuizQuestion[] = [];
+  const used = new Set<string>();
+
+  // Guarantee coverage from every topic first
+  const quotas: Array<[QuizTopic, number]> = [
+    ['signs', 5],
+    ['intersections', 4],
+    ['lights_officer', 3],
+    ['speed_overtaking', 3],
+    ['pedestrians', 3],
+    ['first_aid_tech', 2],
+  ];
+
+  for (const [topic, quota] of quotas) {
+    const pool = byTopic.get(topic) ?? [];
+    for (let i = 0; i < Math.min(quota, pool.length) && picked.length < count; i++) {
+      const item = pool[i];
+      if (!used.has(item.id)) {
+        picked.push(item);
+        used.add(item.id);
+      }
+    }
+  }
+
+  // Fill any remaining slots with shuffled unused questions
+  if (picked.length < count) {
+    const rest = shuffleArray(QUIZ_BANK.filter((item) => !used.has(item.id)));
+    for (const item of rest) {
+      if (picked.length >= count) break;
+      picked.push(item);
+      used.add(item.id);
+    }
+  }
+
+  return shuffleArray(picked);
+}
+
+/**
+ * Returns deterministic 20-question structured practice ticket (Bilet 1 .. Bilet 10).
+ */
+export function getPravaTicketQuestions(ticketNumber: number): QuizQuestion[] {
+  const idx = Math.max(0, Math.min(PRAVA_TICKET_COUNT - 1, Math.floor(ticketNumber) - 1));
+  const total = QUIZ_BANK.length;
+  const result: QuizQuestion[] = [];
+  const used = new Set<string>();
+  const stride = PRAVA_TICKET_COUNT;
+
+  // Interleaved deterministic slice across all sections so every ticket covers signs, rules, pedestrians & first aid
+  for (let i = idx; i < total && result.length < 20; i += stride) {
+    const qItem = QUIZ_BANK[i];
+    if (!used.has(qItem.id)) {
+      result.push(qItem);
+      used.add(qItem.id);
+    }
+  }
+  // Top up to 20 deterministically if total / 10 < 20
+  let cursor = (idx * 7 + 3) % total;
+  let guard = 0;
+  while (result.length < 20 && guard < total * 2) {
+    const qItem = QUIZ_BANK[cursor];
+    if (!used.has(qItem.id)) {
+      result.push(qItem);
+      used.add(qItem.id);
+    }
+    cursor = (cursor + 3) % total;
+    guard++;
+  }
+  return result;
+}
+
+export function getQuestionsByTopic(topic: QuizTopic, maxCount = 20): QuizQuestion[] {
+  const filtered = shuffleArray(QUIZ_BANK.filter((item) => item.topic === topic));
+  return filtered.slice(0, Math.min(maxCount, filtered.length));
+}
+
+export function getQuestionsByIds(ids: string[]): QuizQuestion[] {
+  if (ids.length === 0) return [];
+  const idSet = new Set(ids);
+  return shuffleArray(QUIZ_BANK.filter((item) => idSet.has(item.id)));
+}
+
+export function getTopicCounts(): Record<QuizTopic, number> {
+  const counts: Record<QuizTopic, number> = {
+    signs: 0,
+    intersections: 0,
+    lights_officer: 0,
+    speed_overtaking: 0,
+    pedestrians: 0,
+    first_aid_tech: 0,
+  };
+  for (const item of QUIZ_BANK) {
+    const t = item.topic ?? 'signs';
+    counts[t]++;
+  }
+  return counts;
 }

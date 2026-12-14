@@ -653,7 +653,8 @@ export class PlayerVehicle {
     isOffRoad: boolean,
     outOfFuel: boolean,
     onBlinkTick?: (high: boolean) => void,
-    onWiperCycle?: () => void
+    onWiperCycle?: () => void,
+    rampSample?: { y: number; slopePitch: number; slopeGravityAlongCar: number } | null
   ): CollisionHit | null {
     const hit = this.physics.step({
       dt,
@@ -668,6 +669,9 @@ export class PlayerVehicle {
       isSnow,
       isOffRoad,
       outOfFuel,
+      groundElevation: rampSample ? rampSample.y : undefined,
+      slopePitch: rampSample ? rampSample.slopePitch : undefined,
+      slopeGravityAlongCar: rampSample ? rampSample.slopeGravityAlongCar : undefined,
     });
 
     const st = this.physics.state;
