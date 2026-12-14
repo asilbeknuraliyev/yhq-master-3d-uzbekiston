@@ -36,6 +36,7 @@ import {
   sanitizeLicensePlate,
 } from './StorageService';
 import { AudioManager } from './AudioManager';
+import { AnalyticsClient } from './AnalyticsClient';
 import {
   SafeRendererResult,
   applyRendererQuality,
@@ -607,6 +608,7 @@ export class YhqMasterGame {
 
       this.loadLevelWorld(this.currentLevel);
       this.setScreen(this.screen);
+      AnalyticsClient.init();
       if (!this.contextLost && !this.disposed) {
         this.startAnimationLoop();
       }
@@ -895,6 +897,7 @@ export class YhqMasterGame {
     if (this.save.unlockedCars.includes(modelId)) {
       this.save.selectedCar = modelId;
       applySelectedModel();
+      AnalyticsClient.trackCarSelect(modelId, spec.nameUz, false);
       this.audio.playChime();
       persistSaveData(this.save);
       this.hud.renderGarage(this.save);
@@ -906,6 +909,7 @@ export class YhqMasterGame {
       this.save.unlockedCars.push(modelId);
       this.save.selectedCar = modelId;
       applySelectedModel();
+      AnalyticsClient.trackCarSelect(modelId, spec.nameUz, true);
       this.audio.playSuccess();
       this.checkAchievements();
       persistSaveData(this.save);
@@ -1326,6 +1330,7 @@ export class YhqMasterGame {
     this.hudAccum = 0.1;
     this.minimapAccum = 0.1;
     this.hud.setLevelInfo(level);
+    AnalyticsClient.trackLevelStart(level.id, level.titleUz, level.levelMode ?? 'driver');
     this.setScreen('playing');
 
     if (level.theoryExamCount && level.theoryExamCount > 0) {
@@ -1437,6 +1442,9 @@ export class YhqMasterGame {
       this.autodromeEngine.getActiveMeta().instructionUz
     );
     this.hud.updateAutodromeHud(this.autodromeEngine.getHudSnapshot());
+    AnalyticsClient.trackAutodromeStart(
+      exercise === 'all' ? 'To‘liq Imtihon (5/5)' : this.autodromeEngine.getActiveMeta().shortUz
+    );
     this.setScreen('playing');
     this.hud.showPositiveToast('3D Avtodrom boshlandi! Konuslarga tegmasdan aniq manyovr qiling.');
   }
@@ -1555,6 +1563,7 @@ export class YhqMasterGame {
     this.quizAnswered = true;
 
     const isCorrect = selectedIndex === this.activeQuiz.correctIndex;
+    AnalyticsClient.trackQuizAnswer(this.activeQuiz.id, this.activeQuiz.questionUz, isCorrect);
     this.save.totalQuizzesAnswered++;
     let earnedCoins = 0;
     let officialFailBanner: string | undefined;
@@ -1799,6 +1808,7 @@ export class YhqMasterGame {
     const earnedXp = !passed ? 10 : stars * 40 + (this.smoothnessScore >= 85 ? 20 : 0);
 
     if (this.isQuickExam) {
+      AnalyticsClient.trackPravaExamFinish(passed, this.score, this.pravaExamTitleUz);
       if (passed) {
         this.audio.playSuccess();
         this.save.coins += earnedCoins;
@@ -1876,6 +1886,7 @@ export class YhqMasterGame {
     }
 
     this.save.totalRunsCompleted++;
+    AnalyticsClient.trackLevelComplete(this.currentLevel.id, this.currentLevel.titleUz, passed);
     if (passed && this.violations.length === 0) {
       this.save.totalCleanRuns++;
     }
@@ -2488,6 +2499,7 @@ export class YhqMasterGame {
     this.disposed = true;
     this.stopAnimationLoop();
     this.eventAbort.abort();
+    AnalyticsClient.dispose();
     this.audio.dispose();
     this.player?.dispose();
     this.city?.dispose();
