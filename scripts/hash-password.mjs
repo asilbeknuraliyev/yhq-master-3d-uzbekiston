@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 
 const password = process.argv[2];
 if (!password) {
@@ -6,6 +6,6 @@ if (!password) {
   process.exit(1);
 }
 
-const salt = crypto.randomBytes(16).toString('hex');
-const derived = crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
-console.log(`scrypt$${salt}$${derived}`);
+const COST = 12;
+const hash = bcrypt.hashSync(password, COST);
+console.log(hash);

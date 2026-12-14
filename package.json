@@ -12,6 +12,7 @@
     "hash-password": "node scripts/hash-password.mjs"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "three": "^0.175.0"
   },
   "devDependencies": {

@@ -183,8 +183,8 @@ class AdminPanelApp {
           <button id="login-submit-btn" type="submit" class="btn btn-primary btn-full">🔐 Tizimga Kirish</button>
 
           <div class="login-sec-note">
-            <span>HttpOnly JWT • SameSite=Strict</span>
-            <span>Brute-Force Himoyasi (5 urinish / 15 daq)</span>
+            <span>HttpOnly JWT (1 soat) • bcrypt-12</span>
+            <span>Rotatsiyali CSRF • Brute-Force Himoya</span>
           </div>
         </form>
       </div>
@@ -205,14 +205,17 @@ class AdminPanelApp {
     });
 
     const startLockoutCountdown = (seconds: number) => {
-      this.lockoutRemainingSec = seconds;
+      this.lockoutRemainingSec = Math.max(1, Math.ceil(seconds));
       if (this.lockoutInterval !== null) window.clearInterval(this.lockoutInterval);
       submitBtn.disabled = true;
       const updateMsg = () => {
         const mm = String(Math.floor(this.lockoutRemainingSec / 60)).padStart(2, '0');
         const ss = String(this.lockoutRemainingSec % 60).padStart(2, '0');
         alertEl.className = 'alert-box alert-lock';
-        alertEl.textContent = `Juda ko‘p noto‘g‘ri urinish. Qayta urinishgacha: ${mm}:${ss} (15 daqiqa cheklov).`;
+        alertEl.textContent =
+          this.lockoutRemainingSec >= 60
+            ? `Juda ko‘p noto‘g‘ri urinish. Qayta urinishgacha: ${mm}:${ss}`
+            : `Keyingi urinishdan oldin ${this.lockoutRemainingSec} soniya kuting.`;
       };
       updateMsg();
       this.lockoutInterval = window.setInterval(() => {
@@ -570,6 +573,7 @@ class AdminPanelApp {
               <button id="range-30" class="range-btn ${this.selectedDays === 30 ? 'active' : ''}">30 kun</button>
             </div>
             <button id="btn-refresh" class="btn btn-ghost">↻ Yangilash</button>
+            <button id="btn-revoke-sessions" class="btn btn-ghost" title="Boshqa qurilmalardagi eski admin sessiyalarini yopish">🔒 Sessiyalarni yopish</button>
             <button id="btn-export-csv" class="btn btn-primary">📥 CSV eksport</button>
             <button id="btn-logout" class="btn btn-danger">🚪 Chiqish</button>
           </div>
@@ -713,12 +717,34 @@ class AdminPanelApp {
     this.root.querySelector('#btn-refresh')?.addEventListener('click', () => {
       void this.loadStatsAndRender();
     });
+    this.root.querySelector('#btn-revoke-sessions')?.addEventListener('click', () => {
+      void this.handleRevokeSessions();
+    });
     this.root.querySelector('#btn-export-csv')?.addEventListener('click', () => {
       this.exportCsv();
     });
     this.root.querySelector('#btn-logout')?.addEventListener('click', () => {
       void this.handleLogout();
     });
+  }
+
+  private async handleRevokeSessions(): Promise<void> {
+    const btn = this.root.querySelector<HTMLButtonElement>('#btn-revoke-sessions');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/admin/revoke-sessions', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': this.csrfToken },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.csrfToken) this.csrfToken = data.csrfToken;
+      if (res.ok) {
+        await this.loadStatsAndRender();
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   private async handleLogout(): Promise<void> {

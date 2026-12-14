@@ -1,17 +1,28 @@
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 
 export const SESSION_COOKIE_NAME = 'yhq_admin_session';
 export const CSRF_COOKIE_NAME = 'yhq_admin_csrf';
-export const SESSION_TTL_SEC = 2 * 60 * 60; // 2 hours
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const SESSION_TTL_SEC = 60 * 60; // Short-lived 1-hour JWT
+const CSRF_TTL_SEC = 30 * 60; // 30-minute rotating CSRF token
+const MIN_BCRYPT_COST = 12;
 
-// Precomputed dummy hash so invalid-username requests perform identical scrypt work (prevents timing enumeration)
-const DUMMY_SALT = '00112233445566778899aabbccddeeff';
-const DUMMY_HASH_HEX = crypto.scryptSync('dummy_timing_pad', DUMMY_SALT, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+// Precomputed valid cost-12 bcrypt hash for constant-time dummy verification
+const DUMMY_BCRYPT_HASH = '$2b$12$8C5.9sV4f1Y0W2qL6m8N3uF4d2K9p7R5x1T8b3V6n0Q4w2E7y5Z1C';
 
-/** @type {Map<string, { attempts: number[]; lockedUntil: number }>} */
-const rateLimitMap = new Map();
+// Strict Content-Security-Policy for /admin (zero inline scripts, zero eval, frame-ancestors none)
+export const ADMIN_CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
 
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(input, 'utf8');
@@ -35,75 +46,81 @@ export function constantTimeStringEqual(a, b) {
 }
 
 /**
- * Verifies a password against a stored salted hash (`scrypt$<salt>$<hex>` or `sha256$<salt>$<hex>`).
- * Uses crypto.timingSafeEqual strictly to prevent timing side-channel attacks.
+ * Checks whether a stored password hash is a valid bcrypt hash with cost >= 12.
  */
-export function verifyPasswordHash(password, storedHash) {
-  if (typeof password !== 'string' || typeof storedHash !== 'string') {
-    crypto.scryptSync('x', DUMMY_SALT, 64, { N: 16384, r: 8, p: 1 });
-    return false;
-  }
-
-  const parts = storedHash.split('$');
-  if (parts.length !== 3) {
-    crypto.scryptSync(password, DUMMY_SALT, 64, { N: 16384, r: 8, p: 1 });
-    return false;
-  }
-
-  const [algo, salt, expectedHex] = parts;
-  if (!salt || !expectedHex) {
-    crypto.scryptSync(password, DUMMY_SALT, 64, { N: 16384, r: 8, p: 1 });
-    return false;
-  }
-
-  if (algo === 'scrypt') {
-    const derived = crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 });
-    const expected = Buffer.from(expectedHex, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  }
-
-  if (algo === 'sha256') {
-    const derived = crypto.createHash('sha256').update(`${salt}:${password}`, 'utf8').digest();
-    const expected = Buffer.from(expectedHex, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  }
-
-  crypto.scryptSync(password, DUMMY_SALT, 64, { N: 16384, r: 8, p: 1 });
-  return false;
+export function isValidBcryptHash(hash) {
+  if (typeof hash !== 'string') return false;
+  const match = /^\$2[aby]\$(\d{2})\$[./A-Za-z0-9]{53}$/.exec(hash);
+  if (!match) return false;
+  const cost = Number(match[1]);
+  return Number.isFinite(cost) && cost >= MIN_BCRYPT_COST;
 }
 
 /**
- * Verifies admin credentials strictly from server environment variables with constant-time work.
+ * Burns identical cost-12 bcrypt work on honeypot or malformed attempts so timing cannot be profiled.
  */
-export function verifyAdminCredentials(username, password) {
-  const envUser = process.env.ADMIN_USERNAME || '';
-  const envHash = process.env.ADMIN_PASSWORD_HASH || '';
-  if (!envUser || !envHash) {
-    // Still burn scrypt time to avoid leaking misconfiguration timing
-    crypto.scryptSync(String(password || ''), DUMMY_SALT, 64, { N: 16384, r: 8, p: 1 });
+export async function burnDummyBcryptWork(input = 'timing_equalizer') {
+  try {
+    await bcrypt.compare(String(input || 'x'), DUMMY_BCRYPT_HASH);
+  } catch {
+    // Ignore
+  }
+}
+
+export function isAuthEnvironmentConfigured() {
+  const user = (process.env.ADMIN_USERNAME || '').trim();
+  const hash = (process.env.ADMIN_PASSWORD_HASH || '').trim();
+  const jwtSecret = (process.env.JWT_SECRET || '').trim();
+  const csrfSecret = (process.env.CSRF_SECRET || '').trim();
+
+  return Boolean(
+    user.length >= 3 &&
+      isValidBcryptHash(hash) &&
+      jwtSecret.length >= 32 &&
+      csrfSecret.length >= 32
+  );
+}
+
+/**
+ * Verifies admin credentials strictly via bcrypt (cost >= 12) + constant-time username check.
+ * Always executes real bcrypt.compare work even on invalid usernames to eliminate timing side-channels.
+ */
+export async function verifyAdminCredentials(username, password) {
+  const envUser = (process.env.ADMIN_USERNAME || '').trim();
+  const envHash = (process.env.ADMIN_PASSWORD_HASH || '').trim();
+
+  if (!envUser || !isValidBcryptHash(envHash)) {
+    await burnDummyBcryptWork(password);
     return { ok: false, configured: false };
   }
 
   const userOk = constantTimeStringEqual(String(username || '').trim(), envUser);
-  const hashToCheck = userOk ? envHash : `scrypt$${DUMMY_SALT}$${DUMMY_HASH_HEX}`;
-  const passOk = verifyPasswordHash(String(password || ''), hashToCheck);
+  const hashToCheck = userOk ? envHash : DUMMY_BCRYPT_HASH;
+  let passOk = false;
+  try {
+    passOk = await bcrypt.compare(String(password || ''), hashToCheck);
+  } catch {
+    passOk = false;
+  }
 
   return { ok: userOk && passOk, configured: true };
 }
 
-export function getJwtSecret() {
-  return process.env.JWT_SECRET || '';
+function getJwtSecret() {
+  return (process.env.JWT_SECRET || '').trim();
+}
+
+function getCsrfSecret() {
+  return (process.env.CSRF_SECRET || '').trim();
 }
 
 /**
- * Signs an HS256 JWT with exp, iat, jti claims.
+ * Signs a short-lived (1h) HS256 JWT containing active session version (`sv`) and unique `sid`.
  */
-export function signAdminJwt(username) {
+export function signAdminJwt(username, sessionVersion) {
   const secret = getJwtSecret();
-  if (!secret || secret.length < 32) {
-    throw new Error('JWT_SECRET is not configured');
+  if (secret.length < 32) {
+    throw new Error('JWT_SECRET_MISSING');
   }
   const nowSec = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
@@ -111,9 +128,10 @@ export function signAdminJwt(username) {
     JSON.stringify({
       sub: username,
       role: 'admin',
+      sv: sessionVersion,
+      sid: crypto.randomBytes(16).toString('hex'),
       iat: nowSec,
       exp: nowSec + SESSION_TTL_SEC,
-      jti: crypto.randomBytes(12).toString('hex'),
     })
   );
   const signingInput = `${header}.${payload}`;
@@ -122,11 +140,11 @@ export function signAdminJwt(username) {
 }
 
 /**
- * Verifies an HS256 JWT signature (timing-safe) and expiration.
+ * Verifies HS256 JWT signature (timing-safe), role, and expiration.
  */
 export function verifyAdminJwt(token) {
   const secret = getJwtSecret();
-  if (!secret || typeof token !== 'string') return null;
+  if (secret.length < 32 || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
 
@@ -145,10 +163,54 @@ export function verifyAdminJwt(token) {
     const nowSec = Math.floor(Date.now() / 1000);
     if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
     if (payload.role !== 'admin') return null;
+    if (typeof payload.sv !== 'number') return null;
     return payload;
   } catch {
     return null;
   }
+}
+
+/**
+ * Generates a fresh HMAC-signed rotating CSRF token (`nonce.exp.sig`) using CSRF_SECRET.
+ * Always produces a unique token on every call so CSRF tokens rotate cleanly.
+ */
+export function issueSignedCsrfToken() {
+  const secret = getCsrfSecret() || getJwtSecret();
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const expSec = Math.floor(Date.now() / 1000) + CSRF_TTL_SEC;
+  const body = `${nonce}.${expSec}`;
+  if (secret.length < 32) {
+    // Fallback random token if unconfigured (will fail server-side auth check anyway)
+    return `${body}.${crypto.randomBytes(16).toString('hex')}`;
+  }
+  const sig = base64UrlEncode(crypto.createHmac('sha256', secret).update(body).digest());
+  return `${body}.${sig}`;
+}
+
+/**
+ * Verifies BOTH double-submit match (cookie === header) AND HMAC signature + expiration.
+ */
+export function verifySignedCsrfToken(cookieToken, headerToken) {
+  const secret = getCsrfSecret() || getJwtSecret();
+  if (secret.length < 32) return false;
+  if (!cookieToken || !headerToken || typeof cookieToken !== 'string' || typeof headerToken !== 'string') {
+    return false;
+  }
+  if (!constantTimeStringEqual(cookieToken, headerToken)) return false;
+
+  const parts = cookieToken.split('.');
+  if (parts.length !== 3) return false;
+  const [nonce, expStr, sigB64] = parts;
+  const expSec = Number(expStr);
+  if (!nonce || !Number.isFinite(expSec) || expSec <= Math.floor(Date.now() / 1000)) {
+    return false;
+  }
+
+  const body = `${nonce}.${expStr}`;
+  const expectedSig = crypto.createHmac('sha256', secret).update(body).digest();
+  const actualSig = base64UrlDecode(sigB64);
+  if (expectedSig.length !== actualSig.length) return false;
+  return crypto.timingSafeEqual(expectedSig, actualSig);
 }
 
 export function parseCookies(cookieHeader) {
@@ -174,6 +236,9 @@ export function isSecureRequest(req) {
   if (proto === 'https') return true;
   if (req.socket && req.socket.encrypted) return true;
   if (process.env.VERCEL === '1') return true;
+  if (process.env.NODE_ENV === 'production' && !String(req.headers?.host || '').startsWith('localhost') && !String(req.headers?.host || '').startsWith('127.0.0.1')) {
+    return true;
+  }
   return false;
 }
 
@@ -201,16 +266,12 @@ export function buildClearSessionCookieHeader(secure) {
   return parts.join('; ');
 }
 
-export function generateCsrfToken() {
-  return crypto.randomBytes(24).toString('hex');
-}
-
 export function buildCsrfCookieHeader(token, secure) {
   const parts = [
     `${CSRF_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'SameSite=Strict',
-    `Max-Age=${SESSION_TTL_SEC}`,
+    `Max-Age=${CSRF_TTL_SEC}`,
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');
@@ -243,66 +304,23 @@ export function maskIp(ip) {
 }
 
 /**
- * Checks whether an IP is currently locked out (max 5 failed attempts in 15 min).
+ * Applies strict security headers for /admin and /api/* and explicitly strips any wildcard CORS header.
  */
-export function checkRateLimit(ip) {
-  const now = Date.now();
-  const key = String(ip || 'unknown');
-  const rec = rateLimitMap.get(key);
-  if (!rec) return { locked: false, retryAfterSec: 0, remainingAttempts: MAX_FAILED_ATTEMPTS };
-
-  if (rec.lockedUntil > now) {
-    return {
-      locked: true,
-      retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000),
-      remainingAttempts: 0,
-    };
-  }
-
-  rec.attempts = rec.attempts.filter((ts) => now - ts < LOCKOUT_WINDOW_MS);
-  if (rec.attempts.length === 0) {
-    rateLimitMap.delete(key);
-    return { locked: false, retryAfterSec: 0, remainingAttempts: MAX_FAILED_ATTEMPTS };
-  }
-
-  return {
-    locked: false,
-    retryAfterSec: 0,
-    remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - rec.attempts.length),
-  };
-}
-
-export function recordFailedAttempt(ip) {
-  const now = Date.now();
-  const key = String(ip || 'unknown');
-  const rec = rateLimitMap.get(key) || { attempts: [], lockedUntil: 0 };
-  rec.attempts = rec.attempts.filter((ts) => now - ts < LOCKOUT_WINDOW_MS);
-  rec.attempts.push(now);
-
-  if (rec.attempts.length >= MAX_FAILED_ATTEMPTS) {
-    rec.lockedUntil = now + LOCKOUT_WINDOW_MS;
-    rateLimitMap.set(key, rec);
-    return { locked: true, retryAfterSec: Math.ceil(LOCKOUT_WINDOW_MS / 1000), remainingAttempts: 0 };
-  }
-
-  rateLimitMap.set(key, rec);
-  return {
-    locked: false,
-    retryAfterSec: 0,
-    remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - rec.attempts.length),
-  };
-}
-
-export function clearRateLimit(ip) {
-  rateLimitMap.delete(String(ip || 'unknown'));
-}
-
 export function applySecurityHeaders(res, isAdminOrApi = true) {
+  if (typeof res.removeHeader === 'function') {
+    res.removeHeader('Access-Control-Allow-Origin');
+    res.removeHeader('Access-Control-Allow-Credentials');
+    res.removeHeader('X-Powered-By');
+  }
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (isAdminOrApi) {
+    res.setHeader('Content-Security-Policy', ADMIN_CSP_HEADER);
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   }
