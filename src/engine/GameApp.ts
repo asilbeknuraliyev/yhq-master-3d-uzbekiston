@@ -385,14 +385,6 @@ export class YhqMasterGame {
         this.audio.setMasterVolume(vol);
         persistSaveData(this.save);
       },
-      onToggleTestMode: () => {
-        this.audio.unlock();
-        this.save.testModeUnlockAll = !this.save.testModeUnlockAll;
-        persistSaveData(this.save);
-        this.audio.playChime();
-        this.hud.renderLevels(this.save);
-        this.hud.renderSettings(this.save);
-      },
       onToggleRearview: () => {
         this.audio.unlock();
         this.save.rearviewMirror = !this.save.rearviewMirror;
@@ -900,7 +892,7 @@ export class YhqMasterGame {
       }
     };
 
-    if (this.save.testModeUnlockAll || this.save.unlockedCars.includes(modelId)) {
+    if (this.save.unlockedCars.includes(modelId)) {
       this.save.selectedCar = modelId;
       applySelectedModel();
       this.audio.playChime();
@@ -1902,8 +1894,15 @@ export class YhqMasterGame {
       this.save.starsByLevel[this.currentLevel.id] = Math.max(prevStars, stars);
       const prevBest = this.save.bestScoreByLevel[this.currentLevel.id] ?? 0;
       this.save.bestScoreByLevel[this.currentLevel.id] = Math.max(prevBest, Math.round(this.score));
-      if (this.currentLevel.id >= this.save.unlockedLevel && this.currentLevel.id < LEVELS.length) {
-        this.save.unlockedLevel = this.currentLevel.id + 1;
+      if (this.currentLevel.id <= 10) {
+        if (this.currentLevel.id >= this.save.unlockedLevel && this.currentLevel.id < 10) {
+          this.save.unlockedLevel = this.currentLevel.id + 1;
+        }
+      } else if (
+        this.currentLevel.id >= this.save.unlockedDriverLevel &&
+        this.currentLevel.id < LEVELS.length
+      ) {
+        this.save.unlockedDriverLevel = this.currentLevel.id + 1;
       }
     }
     this.checkAchievements();

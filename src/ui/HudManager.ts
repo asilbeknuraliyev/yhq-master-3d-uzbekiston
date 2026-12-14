@@ -30,6 +30,7 @@ import {
   WeatherMode,
 } from '../types';
 import { CHAPTERS, LEVELS } from '../levels';
+import { isLevelUnlocked } from '../engine/StorageService';
 import { AUTODROME_EXERCISES } from '../world/AutodromeBuilder';
 import { AutodromeHudSnapshot } from '../physics/AutodromeEngine';
 import {
@@ -88,7 +89,6 @@ export interface HudCallbacks {
   onSelectGear: (gear: GearState) => void;
   onToggleWipers: () => void;
   onChangeMasterVolume: (vol: number) => void;
-  onToggleTestMode: () => void;
   onToggleRearview: () => void;
   onToggleHeadlights: () => void;
   onToggleHazard: () => void;
@@ -168,8 +168,6 @@ export class HudManager {
   private levelModeTabsEl!: HTMLElement;
   private chapterTabsEl!: HTMLElement;
   private chapterSubtitleEl!: HTMLElement;
-  private testModeBtn!: HTMLButtonElement;
-  private settingsTestModeBtn!: HTMLButtonElement;
   private settingsMuteBtn!: HTMLButtonElement;
   private settingsMirrorBtn!: HTMLButtonElement;
   private settingsTransBtn!: HTMLButtonElement;
@@ -359,7 +357,6 @@ export class HudManager {
               <div id="chapter-subtitle" class="chapter-subtitle"></div>
             </div>
             <div class="levels-header-actions">
-              <button id="btn-test-mode" class="btn btn-test-mode">🔒 Barcha 80 bosqichni ochish (Test)</button>
               <button id="btn-levels-back" class="btn btn-ghost">Orqaga</button>
             </div>
           </div>
@@ -502,13 +499,6 @@ export class HudManager {
                 <div class="settings-desc">Dvigatel, sirena, yomg‘ir, belgi ovozi va musiqa</div>
               </div>
               <button id="btn-settings-mute" class="btn btn-test-mode">Yoniq</button>
-            </div>
-            <div class="settings-row">
-              <div>
-                <div class="settings-label">Barcha 80 bosqichni ochish (Test)</div>
-                <div class="settings-desc">Istalgan piyoda, aralash, haydovchi bosqichi va barcha 8 avtomobilni darhol sinash</div>
-              </div>
-              <button id="btn-settings-test" class="btn btn-test-mode">O‘chiq</button>
             </div>
           </div>
         </div>
@@ -818,8 +808,6 @@ export class HudManager {
     this.levelModeTabsEl = this.root.querySelector('#level-mode-tabs')!;
     this.chapterTabsEl = this.root.querySelector('#chapter-tabs')!;
     this.chapterSubtitleEl = this.root.querySelector('#chapter-subtitle')!;
-    this.testModeBtn = this.root.querySelector('#btn-test-mode')!;
-    this.settingsTestModeBtn = this.root.querySelector('#btn-settings-test')!;
     this.settingsMuteBtn = this.root.querySelector('#btn-settings-mute')!;
     this.settingsMirrorBtn = this.root.querySelector('#btn-settings-mirror')!;
     this.settingsTransBtn = this.root.querySelector('#btn-settings-trans')!;
@@ -910,12 +898,10 @@ export class HudManager {
     this.root.querySelector('#btn-settings')!.addEventListener('click', () => this.cb.onOpenSettings());
 
     this.root.querySelector('#btn-levels-back')!.addEventListener('click', () => this.cb.onBackToTitle());
-    this.testModeBtn.addEventListener('click', () => this.cb.onToggleTestMode());
     this.root.querySelector('#btn-enc-back')!.addEventListener('click', () => this.cb.onBackToTitle());
     this.root.querySelector('#btn-ach-back')!.addEventListener('click', () => this.cb.onBackToTitle());
     this.root.querySelector('#btn-license-back')!.addEventListener('click', () => this.cb.onBackToTitle());
     this.root.querySelector('#btn-settings-back')!.addEventListener('click', () => this.cb.onBackToTitle());
-    this.settingsTestModeBtn.addEventListener('click', () => this.cb.onToggleTestMode());
     this.settingsMirrorBtn.addEventListener('click', () => this.cb.onToggleRearview());
     this.settingsMuteBtn.addEventListener('click', () => this.cb.onToggleMute());
     this.settingsTransBtn.addEventListener('click', () => this.cb.onToggleTransmission());
@@ -1266,8 +1252,6 @@ export class HudManager {
     this.settingsTransBtn.textContent =
       save.transmissionMode === 'realistic' ? '⚙ Realistik (P-R-N-D)' : '✨ Avtomat (Oson)';
     this.settingsTransBtn.classList.toggle('active', save.transmissionMode === 'realistic');
-    this.settingsTestModeBtn.textContent = save.testModeUnlockAll ? '🔓 Yoniq' : '🔒 O‘chiq';
-    this.settingsTestModeBtn.classList.toggle('active', save.testModeUnlockAll);
     this.settingsMirrorBtn.textContent = save.rearviewMirror ? '✓ Yoniq' : 'O‘chiq';
     this.settingsMirrorBtn.classList.toggle('active', save.rearviewMirror);
     this.settingsMuteBtn.textContent = save.muted ? '🔇 O‘chiq' : '🔊 Yoniq';
@@ -1348,11 +1332,6 @@ export class HudManager {
   }
 
   public renderLevels(save: SaveData): void {
-    this.testModeBtn.textContent = save.testModeUnlockAll
-      ? `🔓 Barcha ${LEVELS.length} bosqich ochiq (Test)`
-      : `🔒 Barcha ${LEVELS.length} bosqichni ochish (Test)`;
-    this.testModeBtn.classList.toggle('active', save.testModeUnlockAll);
-
     const pedCount = LEVELS.filter((l) => l.levelMode === 'pedestrian').length;
     const hybCount = LEVELS.filter((l) => l.levelMode === 'hybrid').length;
     const drvCount = LEVELS.filter((l) => (l.levelMode ?? 'driver') === 'driver').length;
@@ -1408,7 +1387,7 @@ export class HudManager {
 
     this.levelsGrid.innerHTML = '';
     for (const lvl of visibleLevels) {
-      const unlocked = save.testModeUnlockAll || lvl.id <= save.unlockedLevel;
+      const unlocked = isLevelUnlocked(lvl.id, save);
       const stars = save.starsByLevel[lvl.id] ?? 0;
       const mode = lvl.levelMode ?? 'driver';
       const modeBadge =
@@ -1557,7 +1536,7 @@ export class HudManager {
       const strip = document.createElement('div');
       strip.className = 'garage-cars';
       for (const model of CAR_MODELS) {
-        const unlocked = save.testModeUnlockAll || save.unlockedCars.includes(model.id);
+        const unlocked = save.unlockedCars.includes(model.id);
         const selected = save.selectedCar === model.id;
         const canAfford = save.coins >= model.price;
 

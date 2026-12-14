@@ -792,6 +792,7 @@ export interface ViolationRecord {
 export interface SaveData {
   schemaVersion: number;
   unlockedLevel: number;
+  unlockedDriverLevel: number;
   starsByLevel: Record<number, number>;
   bestScoreByLevel: Record<number, number>;
   coins: number;
@@ -807,7 +808,6 @@ export interface SaveData {
   muted: boolean;
   masterVolume: number;
   transmissionMode: TransmissionMode;
-  testModeUnlockAll: boolean;
   rearviewMirror: boolean;
   graphicsQuality: GraphicsQuality;
   showFps: boolean;

@@ -48,10 +48,17 @@ const VALID_ACHIEVEMENTS: AchievementId[] = [
   'night_master',
 ];
 const MAX_LEVEL = 80;
+const FIRST_DRIVER_LEVEL = 11;
+
+export function isLevelUnlocked(levelId: number, save: SaveData): boolean {
+  if (levelId <= 10) return levelId <= save.unlockedLevel;
+  return levelId <= save.unlockedDriverLevel;
+}
 
 export const DEFAULT_SAVE: SaveData = {
-  schemaVersion: 6,
+  schemaVersion: 7,
   unlockedLevel: 1,
+  unlockedDriverLevel: FIRST_DRIVER_LEVEL,
   starsByLevel: {},
   bestScoreByLevel: {},
   coins: 50,
@@ -67,7 +74,6 @@ export const DEFAULT_SAVE: SaveData = {
   muted: false,
   masterVolume: 0.8,
   transmissionMode: 'auto',
-  testModeUnlockAll: false,
   rearviewMirror: false,
   graphicsQuality: 'auto',
   showFps: false,
@@ -131,9 +137,18 @@ function sanitizeSave(raw: unknown): SaveData {
     };
   }
   const obj = raw as Record<string, unknown>;
-  const unlocked = Number.isFinite(obj.unlockedLevel as number)
+  const rawUnlocked = Number.isFinite(obj.unlockedLevel as number)
     ? Math.max(1, Math.min(MAX_LEVEL, Math.floor(obj.unlockedLevel as number)))
     : 1;
+  const unlocked = Math.min(10, rawUnlocked);
+
+  const rawDriverUnlocked = Number.isFinite(obj.unlockedDriverLevel as number)
+    ? Math.floor(obj.unlockedDriverLevel as number)
+    : FIRST_DRIVER_LEVEL;
+  const unlockedDriverLevel = Math.max(
+    FIRST_DRIVER_LEVEL,
+    Math.min(MAX_LEVEL, Math.max(rawDriverUnlocked, rawUnlocked))
+  );
 
   const selectedColor: CarColorId = VALID_COLORS.includes(obj.selectedColor as CarColorId)
     ? (obj.selectedColor as CarColorId)
@@ -262,8 +277,9 @@ function sanitizeSave(raw: unknown): SaveData {
     : [];
 
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     unlockedLevel: unlocked,
+    unlockedDriverLevel,
     starsByLevel,
     bestScoreByLevel,
     coins,
@@ -279,7 +295,6 @@ function sanitizeSave(raw: unknown): SaveData {
     muted: Boolean(obj.muted),
     masterVolume,
     transmissionMode,
-    testModeUnlockAll: Boolean(obj.testModeUnlockAll),
     rearviewMirror: Boolean(obj.rearviewMirror),
     graphicsQuality: VALID_QUALITIES.includes(obj.graphicsQuality as GraphicsQuality)
       ? (obj.graphicsQuality as GraphicsQuality)
