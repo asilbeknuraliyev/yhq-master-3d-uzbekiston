@@ -75,6 +75,7 @@ export interface HudCallbacks {
   onOpenAchievements: () => void;
   onOpenSettings: () => void;
   onBackToTitle: () => void;
+  onSavePlayerName: (firstName: string, lastName: string) => void;
   onSelectColor: (colorId: CarColorId) => void;
   onSelectPaintFinish: (finish: PaintFinishId) => void;
   onSelectRimStyle: (rim: RimStyleId) => void;
@@ -127,6 +128,14 @@ export class HudManager {
   private pauseOverlay!: HTMLElement;
   private quizOverlay!: HTMLElement;
   private summaryOverlay!: HTMLElement;
+  private onboardingOverlay!: HTMLElement;
+  private onbFirstInput!: HTMLInputElement;
+  private onbLastInput!: HTMLInputElement;
+  private onbErrorEl!: HTMLElement;
+  private onbCancelBtn!: HTMLButtonElement;
+  private onbSubmitBtn!: HTMLButtonElement;
+  private titleGreetingEl!: HTMLElement;
+  private settingsNameLabelEl!: HTMLElement;
 
   private pravaTab: 'theory' | 'autodrome' = 'theory';
   private pravaBodyEl!: HTMLElement;
@@ -288,6 +297,7 @@ export class HudManager {
             </div>
           </div>
           <h1 class="game-title">YHQ MASTER 3D</h1>
+          <div id="title-player-greeting" class="player-greeting-pill hidden"></div>
           <p class="game-subtitle">80 bosqichli O‘zbekiston YHQ simulyatori: Piyodalar (1–10), Haydovchilik (11–80), Rasmiy YHXX Nazariy Testi (164 savol) va 3D Avtodrom!</p>
 
           <div class="weather-bar" id="title-weather-bar">
@@ -451,6 +461,13 @@ export class HudManager {
             <button id="btn-settings-back" class="btn btn-ghost">Tayyor</button>
           </div>
           <div class="settings-list">
+            <div class="settings-row">
+              <div>
+                <div class="settings-label">Haydovchi ismi (PRAVA profili)</div>
+                <div class="settings-desc" id="settings-player-name-label">Kiritilmagan</div>
+              </div>
+              <button id="btn-settings-edit-name" class="btn btn-test-mode">✏ Ismni o‘zgartirish</button>
+            </div>
             <div class="settings-row">
               <div>
                 <div class="settings-label">Grafika sifati (FPS optimizatsiya)</div>
@@ -756,6 +773,32 @@ export class HudManager {
           </div>
         </div>
       </div>
+
+      <!-- ONE-TIME PLAYER ONBOARDING ("ISM VA FAMILIYA") MODAL -->
+      <div id="screen-onboarding" class="overlay screen-modal onboarding-backdrop hidden">
+        <form id="onboarding-form" class="modal-panel modal-onboarding glass-card" novalidate>
+          <div class="title-badge">O‘ZBEKISTON YHQ SIMULYATORI</div>
+          <h2 id="onb-title" class="onb-title">Xush kelibsiz! YHQ Master 3D</h2>
+          <p class="onb-subtitle">
+            Haydovchilik guvohnomangiz va natijalaringiz saqlanishi uchun ism va familiyangizni kiriting (faqat bir marta so‘raladi).
+          </p>
+          <div id="onb-error" class="onb-error hidden"></div>
+          <div class="onb-fields">
+            <label class="onb-label">
+              <span>Ism</span>
+              <input id="onb-first-name" class="onb-input" type="text" placeholder="Masalan: Asilbek" maxlength="28" autocomplete="given-name" required />
+            </label>
+            <label class="onb-label">
+              <span>Familiya</span>
+              <input id="onb-last-name" class="onb-input" type="text" placeholder="Masalan: Nuraliyev" maxlength="28" autocomplete="family-name" required />
+            </label>
+          </div>
+          <div class="onb-actions">
+            <button id="btn-onb-submit" type="submit" class="btn btn-primary btn-hero-cta">▶ O‘yinni Boshlash</button>
+            <button id="btn-onb-cancel" type="button" class="btn btn-ghost hidden">Bekor qilish</button>
+          </div>
+        </form>
+      </div>
     `;
 
     this.titleOverlay = this.root.querySelector('#screen-title')!;
@@ -770,6 +813,38 @@ export class HudManager {
     this.pauseOverlay = this.root.querySelector('#screen-pause')!;
     this.quizOverlay = this.root.querySelector('#screen-quiz')!;
     this.summaryOverlay = this.root.querySelector('#screen-summary')!;
+    this.onboardingOverlay = this.root.querySelector('#screen-onboarding')!;
+    this.onbFirstInput = this.root.querySelector('#onb-first-name')!;
+    this.onbLastInput = this.root.querySelector('#onb-last-name')!;
+    this.onbErrorEl = this.root.querySelector('#onb-error')!;
+    this.onbCancelBtn = this.root.querySelector('#btn-onb-cancel')!;
+    this.onbSubmitBtn = this.root.querySelector('#btn-onb-submit')!;
+    this.titleGreetingEl = this.root.querySelector('#title-player-greeting')!;
+    this.settingsNameLabelEl = this.root.querySelector('#settings-player-name-label')!;
+
+    this.onbFirstInput.addEventListener('keydown', (e) => e.stopPropagation());
+    this.onbLastInput.addEventListener('keydown', (e) => e.stopPropagation());
+    this.root.querySelector('#onboarding-form')!.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const first = this.onbFirstInput.value.trim();
+      const last = this.onbLastInput.value.trim();
+      if (first.length < 2 || last.length < 2) {
+        this.onbErrorEl.textContent = 'Iltimos, ism va familiyangizni to‘liq kiriting (kamida 2 ta harf).';
+        this.onbErrorEl.classList.remove('hidden');
+        return;
+      }
+      this.onbErrorEl.classList.add('hidden');
+      this.cb.onSavePlayerName(first, last);
+    });
+    this.onbCancelBtn.addEventListener('click', () => this.closeOnboardingModal());
+    this.root.querySelector('#btn-settings-edit-name')!.addEventListener('click', () => {
+      const current = this.settingsNameLabelEl.textContent || '';
+      const parts = current.split(' ');
+      this.openOnboardingModal(
+        parts.length >= 2 ? { firstName: parts[0], lastName: parts.slice(1).join(' ') } : null,
+        true
+      );
+    });
 
     this.pravaTabsEl = this.root.querySelector('#prava-tabs')!;
     this.pravaBodyEl = this.root.querySelector('#prava-body')!;
@@ -1012,6 +1087,34 @@ export class HudManager {
 
   private getTotalStars(save: SaveData): number {
     return Object.values(save.starsByLevel).reduce((acc, s) => acc + s, 0);
+  }
+
+  public openOnboardingModal(
+    existing?: { firstName: string; lastName: string } | null,
+    allowCancel = false
+  ): void {
+    this.onbFirstInput.value = existing?.firstName ?? '';
+    this.onbLastInput.value = existing?.lastName ?? '';
+    this.onbErrorEl.classList.add('hidden');
+    this.onbCancelBtn.classList.toggle('hidden', !allowCancel);
+    this.onbSubmitBtn.textContent = allowCancel ? '✓ Saqlash' : '▶ O‘yinni Boshlash';
+    this.onboardingOverlay.classList.remove('hidden');
+    window.setTimeout(() => this.onbFirstInput.focus(), 50);
+  }
+
+  public closeOnboardingModal(): void {
+    this.onboardingOverlay.classList.add('hidden');
+  }
+
+  public setPlayerGreeting(fullName: string | null): void {
+    if (fullName && fullName.trim().length > 0) {
+      this.titleGreetingEl.textContent = `👋 Salom, ${fullName}!`;
+      this.titleGreetingEl.classList.remove('hidden');
+      this.settingsNameLabelEl.textContent = fullName;
+    } else {
+      this.titleGreetingEl.classList.add('hidden');
+      this.settingsNameLabelEl.textContent = 'Kiritilmagan';
+    }
   }
 
   public setScreen(screen: ScreenState, save: SaveData): void {

@@ -17,7 +17,7 @@ export const ADMIN_CSP_HEADER = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

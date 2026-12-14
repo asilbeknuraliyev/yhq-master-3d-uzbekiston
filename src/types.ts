@@ -827,6 +827,7 @@ export interface SaveData {
   theoryExamPassed: boolean;
   autodromePassed: boolean;
   autodromeCompletedExercises: AutodromeExerciseId[];
+  bestExamScore: number;
 }
 
 export interface GameHandle {

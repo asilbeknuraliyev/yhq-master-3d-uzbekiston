@@ -101,6 +101,7 @@ export const DEFAULT_SAVE: SaveData = {
   theoryExamPassed: false,
   autodromePassed: false,
   autodromeCompletedExercises: [],
+  bestExamScore: 0,
 };
 
 function mapLegacyCar(id: unknown): CarModelId | null {
@@ -331,6 +332,9 @@ function sanitizeSave(raw: unknown): SaveData {
     theoryExamPassed: Boolean(obj.theoryExamPassed),
     autodromePassed: Boolean(obj.autodromePassed),
     autodromeCompletedExercises,
+    bestExamScore: Number.isFinite(obj.bestExamScore as number)
+      ? Math.max(0, Math.min(100, Math.floor(obj.bestExamScore as number)))
+      : 0,
   };
 }
 

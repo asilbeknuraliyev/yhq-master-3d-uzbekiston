@@ -1,4 +1,15 @@
 import './admin.css';
+import { isFirebaseConfigured } from '../lib/firebase';
+import { AdminPlayerRow, fetchAdminFirestoreData } from '../lib/firestoreSync';
+
+type PlayerSortKey =
+  | 'fullName'
+  | 'isOnline'
+  | 'deviceType'
+  | 'completedLevels'
+  | 'totalStars'
+  | 'bestExamScore'
+  | 'lastActiveAt';
 
 interface TrendPoint {
   date: string;
@@ -13,12 +24,14 @@ interface AdminStats {
   kpis: {
     totalVisits: number;
     uniqueVisitors: number;
+    totalPlayers?: number;
     todayVisits: number;
     liveActiveUsers: number;
     avgExamScorePct: number;
     pravaPassRatePct: number;
     overallLevelCompletionPct: number;
   };
+  players?: AdminPlayerRow[];
   trend: TrendPoint[];
   devices: Record<string, number>;
   browsers: Array<{ name: string; count: number }>;
@@ -95,6 +108,12 @@ class AdminPanelApp {
   private adminUsername = '';
   private selectedDays: 7 | 30 = 7;
   private stats: AdminStats | null = null;
+  private players: AdminPlayerRow[] = [];
+  private firebaseLive = false;
+  private firebaseConfigPresent = isFirebaseConfigured();
+  private playerSearch = '';
+  private playerSortKey: PlayerSortKey = 'lastActiveAt';
+  private playerSortDir: 'asc' | 'desc' = 'desc';
   private lockoutRemainingSec = 0;
   private lockoutInterval: number | null = null;
   private refreshInterval: number | null = null;
@@ -305,22 +324,152 @@ class AdminPanelApp {
 
   private async loadStatsAndRender(): Promise<void> {
     try {
-      const res = await fetch(`/api/admin/stats?days=${this.selectedDays}`, {
-        method: 'GET',
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
+      const [res, fbData] = await Promise.all([
+        fetch(`/api/admin/stats?days=${this.selectedDays}`, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+        fetchAdminFirestoreData(this.selectedDays).catch(() => null),
+      ]);
+
       if (res.status === 401) {
         this.authenticated = false;
         this.renderLogin('Sessiya muddati tugadi. Qayta kiring.');
         return;
       }
       if (!res.ok) return;
-      this.stats = (await res.json()) as AdminStats;
+
+      const serverStats = (await res.json()) as AdminStats;
+      this.firebaseConfigPresent = isFirebaseConfigured();
+
+      if (fbData && fbData.connected) {
+        this.firebaseLive = true;
+        // Merge Firestore players with local players by playerId (Firestore wins on conflicts)
+        const mergedMap = new Map<string, AdminPlayerRow>();
+        for (const lp of serverStats.players ?? []) {
+          mergedMap.set(lp.playerId, lp);
+        }
+        for (const fp of fbData.players) {
+          mergedMap.set(fp.playerId, fp);
+        }
+        this.players = Array.from(mergedMap.values());
+
+        const onlineFromPlayers = this.players.filter((p) => p.isOnline).length;
+        const deviceCounts: Record<string, number> = { Kompyuter: 0, Mobil: 0, Planshet: 0 };
+        for (const p of this.players) {
+          const d = p.deviceType in deviceCounts ? p.deviceType : 'Kompyuter';
+          deviceCounts[d] = (deviceCounts[d] || 0) + 1;
+        }
+        const hasDeviceData = Object.values(deviceCounts).some((v) => v > 0);
+
+        const fbTotalVisits = fbData.dailyTrend.reduce((acc, t) => acc + t.visits, 0);
+        const useFbExams = fbData.exams.total > 0;
+        const useFbTrend = fbTotalVisits > 0;
+
+        this.stats = {
+          ...serverStats,
+          storageMode: 'firebase-firestore',
+          kpis: {
+            ...serverStats.kpis,
+            totalPlayers: this.players.length,
+            totalVisits: Math.max(serverStats.kpis.totalVisits, fbTotalVisits),
+            todayVisits: Math.max(serverStats.kpis.todayVisits, fbData.todayVisits),
+            liveActiveUsers: Math.max(serverStats.kpis.liveActiveUsers, onlineFromPlayers),
+            avgExamScorePct: useFbExams ? fbData.exams.avgScorePct : serverStats.kpis.avgExamScorePct,
+            pravaPassRatePct: useFbExams ? fbData.exams.passRatePct : serverStats.kpis.pravaPassRatePct,
+          },
+          trend: useFbTrend ? fbData.dailyTrend : serverStats.trend,
+          devices: hasDeviceData ? deviceCounts : serverStats.devices,
+          exams: useFbExams ? fbData.exams : serverStats.exams,
+          topMissedQuestions:
+            fbData.missedQuestions.length > 0 ? fbData.missedQuestions : serverStats.topMissedQuestions,
+        };
+      } else {
+        this.firebaseLive = false;
+        this.players = Array.isArray(serverStats.players) ? serverStats.players : [];
+        this.stats = serverStats;
+      }
+
       this.renderDashboard();
     } catch {
       // Keep previous view if transient network glitch
     }
+  }
+
+  private getFilteredSortedPlayers(): AdminPlayerRow[] {
+    const q = this.playerSearch.trim().toLowerCase();
+    const list = q
+      ? this.players.filter(
+          (p) =>
+            p.fullName.toLowerCase().includes(q) ||
+            p.deviceType.toLowerCase().includes(q) ||
+            p.browser.toLowerCase().includes(q)
+        )
+      : [...this.players];
+
+    const dir = this.playerSortDir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      switch (this.playerSortKey) {
+        case 'fullName':
+          return a.fullName.localeCompare(b.fullName) * dir;
+        case 'isOnline':
+          return (Number(a.isOnline) - Number(b.isOnline)) * dir;
+        case 'deviceType':
+          return a.deviceType.localeCompare(b.deviceType) * dir;
+        case 'completedLevels':
+          return (a.completedLevels - b.completedLevels) * dir;
+        case 'totalStars':
+          return (a.totalStars - b.totalStars) * dir;
+        case 'bestExamScore':
+          return (a.bestExamScore - b.bestExamScore) * dir;
+        case 'lastActiveAt':
+        default:
+          return ((Date.parse(a.lastActiveAt) || 0) - (Date.parse(b.lastActiveAt) || 0)) * dir;
+      }
+    });
+    return list;
+  }
+
+  private renderPlayersTbodyHtml(): string {
+    const rows = this.getFilteredSortedPlayers();
+    if (!rows.length) {
+      return `<tr><td colspan="7" class="empty-state">${
+        this.playerSearch.trim()
+          ? 'Qidiruv bo‘yicha o‘yinchilar topilmadi.'
+          : 'Hozircha ism-familiyasini kiritgan o‘yinchilar yo‘q.'
+      }</td></tr>`;
+    }
+    return rows
+      .map(
+        (p) => `
+          <tr>
+            <td class="player-name-cell">${escapeHtml(p.fullName)}</td>
+            <td>
+              ${
+                p.isOnline
+                  ? '<span class="status-pill-online"><span class="status-dot-sm status-dot-on"></span>Onlayn</span>'
+                  : '<span class="status-pill-offline"><span class="status-dot-sm status-dot-off"></span>Oflayn</span>'
+              }
+            </td>
+            <td>${escapeHtml(p.deviceType)} <span style="color:#94a3b8">(${escapeHtml(p.browser)})</span></td>
+            <td><strong>${p.completedLevels}</strong> <span style="color:#94a3b8">/ 80</span></td>
+            <td><span style="color:#fbbf24">★</span> <strong>${p.totalStars}</strong></td>
+            <td>
+              <strong>${p.bestExamScore}%</strong>
+              ${p.pravaPassed ? ' <span class="badge badge-ok">🪪 O‘tgan</span>' : ''}
+            </td>
+            <td class="mono">${formatTimeLocal(p.lastActiveAt)}</td>
+          </tr>
+        `
+      )
+      .join('');
+  }
+
+  private sortHeaderHtml(key: PlayerSortKey, label: string): string {
+    const active = this.playerSortKey === key;
+    const arrow = active ? (this.playerSortDir === 'asc' ? '▲' : '▼') : '⇅';
+    return `<th class="sortable-th ${active ? 'sort-active' : ''}" data-sort-key="${key}">${label}<span class="sort-arrow">${arrow}</span></th>`;
   }
 
   private renderTrendSvg(points: TrendPoint[]): string {
@@ -556,6 +705,13 @@ class AdminPanelApp {
           .join('')
       : `<tr><td colspan="5" class="empty-state">Jurnal bo‘sh.</td></tr>`;
 
+    const totalPlayersCount = this.players.length;
+    const fbBadgeHtml = this.firebaseLive
+      ? '<span class="fb-pill fb-pill-live">🔥 Firebase Firestore: Jonli ulangan</span>'
+      : this.firebaseConfigPresent
+        ? '<span class="fb-pill fb-pill-local">⚠ Firebase ulangan — Lokal rejim zaxirasi</span>'
+        : '<span class="fb-pill fb-pill-local">💾 Firebase ulanmagan — Lokal rejim</span>';
+
     this.root.innerHTML = `
       <div class="dash-shell">
         <header class="dash-topbar glass">
@@ -567,6 +723,7 @@ class AdminPanelApp {
             </div>
           </div>
           <div class="dash-actions">
+            ${fbBadgeHtml}
             <span class="online-pill"><span class="pulse-dot"></span>Hozir onlayn: ${s.kpis.liveActiveUsers}</span>
             <div class="range-group">
               <button id="range-7" class="range-btn ${this.selectedDays === 7 ? 'active' : ''}">7 kun</button>
@@ -582,24 +739,57 @@ class AdminPanelApp {
         <!-- TOP KPI CARDS -->
         <section class="kpi-grid">
           <div class="kpi-card glass">
-            <div class="kpi-head"><span>Jami tashriflar</span><span>👥</span></div>
-            <div class="kpi-val">${s.kpis.totalVisits}</div>
-            <div class="kpi-sub">Bugungi tashriflar: <strong>${s.kpis.todayVisits}</strong></div>
+            <div class="kpi-head"><span>Jami o‘yinchilar</span><span>👥</span></div>
+            <div class="kpi-val">${totalPlayersCount}</div>
+            <div class="kpi-sub">Jami tashriflar: <strong>${s.kpis.totalVisits}</strong> • Noyob: <strong>${s.kpis.uniqueVisitors}</strong></div>
           </div>
           <div class="kpi-card glass">
-            <div class="kpi-head"><span>Noyob foydalanuvchilar</span><span>🧭</span></div>
-            <div class="kpi-val">${s.kpis.uniqueVisitors}</div>
+            <div class="kpi-head"><span>Bugungi tashriflar</span><span>📅</span></div>
+            <div class="kpi-val">${s.kpis.todayVisits}</div>
             <div class="kpi-sub">Bosqich yakunlash darajasi: <strong>${s.kpis.overallLevelCompletionPct}%</strong></div>
           </div>
           <div class="kpi-card glass">
             <div class="kpi-head"><span>Hozir onlayn</span><span>🟢</span></div>
             <div class="kpi-val">${s.kpis.liveActiveUsers}</div>
-            <div class="kpi-sub">Oxirgi 60–90 soniyadagi faol o‘yinchilar</div>
+            <div class="kpi-sub">Oxirgi 2 daqiqadagi faol o‘yinchilar</div>
           </div>
           <div class="kpi-card glass">
-            <div class="kpi-head"><span>O‘rtacha imtihon natijasi</span><span>🪪</span></div>
-            <div class="kpi-val">${s.kpis.avgExamScorePct}%</div>
-            <div class="kpi-sub">Prava o‘tish: <strong>${s.exams.passed}/${s.exams.total} (${s.kpis.pravaPassRatePct}%)</strong></div>
+            <div class="kpi-head"><span>Prava imtihonidan o‘tganlar %</span><span>🪪</span></div>
+            <div class="kpi-val">${s.kpis.pravaPassRatePct}%</div>
+            <div class="kpi-sub">O‘tgan: <strong>${s.exams.passed}/${s.exams.total}</strong> • O‘rtacha: <strong>${s.kpis.avgExamScorePct}%</strong></div>
+          </div>
+        </section>
+
+        <!-- PLAYERS DIRECTORY TABLE -->
+        <section class="panel glass">
+          <div class="players-toolbar">
+            <div>
+              <h3>👥 O‘yinchilar Jadvali (Players Directory)</h3>
+              <div class="panel-meta" id="players-count-meta">Jami ro‘yxatdan o‘tgan o‘yinchilar: ${totalPlayersCount} ta</div>
+            </div>
+            <input
+              id="players-search"
+              class="players-search"
+              type="search"
+              placeholder="🔍 Ism, familiya yoki qurilma bo‘yicha qidirish..."
+              value="${escapeHtml(this.playerSearch)}"
+            />
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  ${this.sortHeaderHtml('fullName', 'Ism Familiya')}
+                  ${this.sortHeaderHtml('isOnline', 'Holati')}
+                  ${this.sortHeaderHtml('deviceType', 'Qurilma')}
+                  ${this.sortHeaderHtml('completedLevels', 'Tugatgan bosqichlar')}
+                  ${this.sortHeaderHtml('totalStars', 'Yulduzlar')}
+                  ${this.sortHeaderHtml('bestExamScore', 'Prava (Eng yaxshi ball)')}
+                  ${this.sortHeaderHtml('lastActiveAt', 'Oxirgi faollik vaqti')}
+                </tr>
+              </thead>
+              <tbody id="players-tbody">${this.renderPlayersTbodyHtml()}</tbody>
+            </table>
           </div>
         </section>
 
@@ -726,6 +916,36 @@ class AdminPanelApp {
     this.root.querySelector('#btn-logout')?.addEventListener('click', () => {
       void this.handleLogout();
     });
+
+    const searchInput = this.root.querySelector<HTMLInputElement>('#players-search');
+    const playersTbody = this.root.querySelector<HTMLElement>('#players-tbody');
+    const playersCountMeta = this.root.querySelector<HTMLElement>('#players-count-meta');
+    if (searchInput && playersTbody) {
+      searchInput.addEventListener('input', () => {
+        this.playerSearch = searchInput.value;
+        playersTbody.innerHTML = this.renderPlayersTbodyHtml();
+        if (playersCountMeta) {
+          const shown = this.getFilteredSortedPlayers().length;
+          playersCountMeta.textContent = this.playerSearch.trim()
+            ? `Topildi: ${shown} / ${this.players.length} ta o‘yinchi`
+            : `Jami ro‘yxatdan o‘tgan o‘yinchilar: ${this.players.length} ta`;
+        }
+      });
+    }
+
+    this.root.querySelectorAll<HTMLElement>('.sortable-th').forEach((th) => {
+      th.addEventListener('click', () => {
+        const key = th.dataset.sortKey as PlayerSortKey | undefined;
+        if (!key) return;
+        if (this.playerSortKey === key) {
+          this.playerSortDir = this.playerSortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          this.playerSortKey = key;
+          this.playerSortDir = key === 'fullName' || key === 'deviceType' ? 'asc' : 'desc';
+        }
+        this.renderDashboard();
+      });
+    });
   }
 
   private async handleRevokeSessions(): Promise<void> {
@@ -769,10 +989,38 @@ class AdminPanelApp {
     const s = this.stats;
     const rows: string[][] = [
       ['Bolim', 'Korsatkich', 'Qiymat', 'Qoshimcha'],
+      ['KPI', 'Jami oyinchilar', String(this.players.length), this.firebaseLive ? 'Firebase Firestore' : 'Lokal rejim'],
       ['KPI', 'Jami tashriflar', String(s.kpis.totalVisits), `Bugun: ${s.kpis.todayVisits}`],
       ['KPI', 'Noyob foydalanuvchilar', String(s.kpis.uniqueVisitors), ''],
-      ['KPI', 'Hozir onlayn', String(s.kpis.liveActiveUsers), ''],
-      ['KPI', 'Ortacha imtihon natijasi', `${s.kpis.avgExamScorePct}%`, `Otish: ${s.kpis.pravaPassRatePct}%`],
+      ['KPI', 'Hozir onlayn', String(s.kpis.liveActiveUsers), 'Oxirgi 2 daqiqa'],
+      ['KPI', 'Prava otish foizi', `${s.kpis.pravaPassRatePct}%`, `Ortacha ball: ${s.kpis.avgExamScorePct}%`],
+      [],
+      [
+        'Oyinchilar',
+        'Ism Familiya',
+        'Holati',
+        'Qurilma',
+        'Brauzer',
+        'Tugatgan bosqichlar',
+        'Yulduzlar',
+        'Tangalar',
+        'Eng yaxshi Prava balli',
+        'Prava holati',
+        'Oxirgi faollik',
+      ],
+      ...this.getFilteredSortedPlayers().map((p) => [
+        'Oyinchi',
+        p.fullName,
+        p.isOnline ? 'Onlayn' : 'Oflayn',
+        p.deviceType,
+        p.browser,
+        String(p.completedLevels),
+        String(p.totalStars),
+        String(p.coins),
+        `${p.bestExamScore}%`,
+        p.pravaPassed ? 'Otgan' : 'Hali otmagan',
+        p.lastActiveAt,
+      ]),
       [],
       ['Kunlik Trend', 'Sana', 'Tashriflar', 'Noyob foydalanuvchilar'],
       ...s.trend.map((t) => ['Kunlik Trend', t.date, String(t.visits), String(t.uniqueVisitors)]),

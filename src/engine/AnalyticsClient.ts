@@ -21,9 +21,15 @@ function generateId(prefix: string): string {
 class AnalyticsClientImpl {
   private visitorId = '';
   private sessionId = '';
+  private playerId = '';
   private currentPage = 'Bosh menyu';
   private heartbeatTimer: number | null = null;
   private initialized = false;
+  private onHeartbeatTick: (() => void) | null = null;
+
+  public setHeartbeatHook(cb: (() => void) | null): void {
+    this.onHeartbeatTick = cb;
+  }
 
   public init(): void {
     if (this.initialized) return;
@@ -47,8 +53,28 @@ class AnalyticsClientImpl {
     // Live active users heartbeat every 60 seconds
     this.heartbeatTimer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      this.send({ type: 'heartbeat', page: this.currentPage });
+      this.send({ type: 'heartbeat', playerId: this.playerId || undefined, page: this.currentPage });
+      this.onHeartbeatTick?.();
     }, 60_000);
+  }
+
+  public trackPlayerProfile(payload: {
+    playerId: string;
+    firstName: string;
+    lastName: string;
+    fullName: string;
+    completedLevels: number;
+    totalStars: number;
+    coins: number;
+    pravaPassed: boolean;
+    bestExamScore: number;
+  }): void {
+    this.playerId = payload.playerId;
+    this.send({
+      type: 'player_sync',
+      ...payload,
+      page: this.currentPage,
+    });
   }
 
   public setCurrentPage(pageLabelUz: string): void {

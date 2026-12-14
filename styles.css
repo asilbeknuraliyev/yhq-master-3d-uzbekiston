@@ -3306,3 +3306,106 @@ h3,
     top: 68px;
   }
 }
+
+
+/* ============================================================================
+   ONE-TIME PLAYER ONBOARDING ("ISM VA FAMILIYA") MODAL & GREETING
+   ============================================================================ */
+
+.player-greeting-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 4px 0 6px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(125, 211, 252, 0.5);
+  color: #e0f2fe;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.onboarding-backdrop {
+  z-index: 95 !important;
+  background: rgba(3, 8, 22, 0.82) !important;
+  backdrop-filter: blur(10px);
+}
+
+.modal-onboarding {
+  max-width: 460px;
+  width: 92vw;
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+.onb-title {
+  margin: 2px 0 0;
+  font-size: 22px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.onb-subtitle {
+  margin: 0;
+  font-size: 13.2px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.onb-error {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.onb-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: 4px;
+}
+
+.onb-label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.onb-input {
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: rgba(6, 12, 28, 0.85);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  font-size: 14.5px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.onb-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
+}
+
+.onb-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}

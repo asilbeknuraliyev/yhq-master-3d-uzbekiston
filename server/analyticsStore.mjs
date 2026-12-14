@@ -3,8 +3,9 @@ import path from 'node:path';
 
 const DATA_DIR = process.env.VERCEL === '1' ? '/tmp' : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'analytics-store.json');
-const ACTIVE_WINDOW_MS = 90 * 1000; // Active if heartbeat/event seen within last 90s
+const ACTIVE_WINDOW_MS = 2 * 60 * 1000; // Online if active within last 2 minutes
 const MAX_RECENT_SESSIONS = 80;
+const MAX_PLAYERS = 500;
 const MAX_AUDIT_LOGS = 100;
 
 function todayKey(date = new Date()) {
@@ -27,6 +28,7 @@ function createEmptyStore() {
     cars: {},
     exams: { total: 0, passed: 0, failed: 0, totalScoreSum: 0 },
     missedQuestions: {},
+    players: {},
     sessions: {},
     auditLogs: [],
   };
@@ -195,6 +197,37 @@ export function recordAnalyticsEvent(payload, uaSummary) {
     if (Number.isFinite(pct)) {
       s.exams.totalScoreSum += Math.max(0, Math.min(100, pct));
     }
+  } else if (type === 'player_sync') {
+    const pid = clampStr(payload.playerId, 64);
+    const fullName = clampStr(payload.fullName, 72);
+    if (pid && fullName) {
+      if (!s.players || typeof s.players !== 'object') s.players = {};
+      const prev = s.players[pid] || {};
+      s.players[pid] = {
+        playerId: pid,
+        firstName: clampStr(payload.firstName || prev.firstName || '', 36),
+        lastName: clampStr(payload.lastName || prev.lastName || '', 36),
+        fullName,
+        deviceType: uaSummary.device,
+        browser: uaSummary.browser,
+        completedLevels: Math.max(0, Math.min(80, Math.floor(Number(payload.completedLevels ?? prev.completedLevels ?? 0)))),
+        totalStars: Math.max(0, Math.min(240, Math.floor(Number(payload.totalStars ?? prev.totalStars ?? 0)))),
+        coins: Math.max(0, Math.floor(Number(payload.coins ?? prev.coins ?? 0))),
+        pravaPassed: Boolean(payload.pravaPassed ?? prev.pravaPassed),
+        bestExamScore: Math.max(0, Math.min(100, Math.floor(Number(payload.bestExamScore ?? prev.bestExamScore ?? 0)))),
+        createdAt: prev.createdAt || now,
+        lastActiveAt: now,
+      };
+      const pKeys = Object.keys(s.players);
+      if (pKeys.length > MAX_PLAYERS) {
+        pKeys
+          .sort((a, b) => (s.players[a].lastActiveAt || 0) - (s.players[b].lastActiveAt || 0))
+          .slice(0, pKeys.length - MAX_PLAYERS)
+          .forEach((oldPid) => delete s.players[oldPid]);
+      }
+    }
+  } else if (type === 'heartbeat' && payload.playerId && s.players?.[payload.playerId]) {
+    s.players[payload.playerId].lastActiveAt = now;
   }
 
   // Keep session dictionary bounded to recent entries
@@ -277,18 +310,41 @@ export function getAdminStatsSnapshot(daysRange = 7) {
   const pravaPassRatePct =
     s.exams.total > 0 ? Math.round((s.exams.passed / s.exams.total) * 100) : 0;
 
+  const playersMap = s.players && typeof s.players === 'object' ? s.players : {};
+  const players = Object.values(playersMap)
+    .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0))
+    .map((p) => ({
+      playerId: p.playerId,
+      firstName: p.firstName || '',
+      lastName: p.lastName || '',
+      fullName: p.fullName || 'Noma’lum o‘yinchi',
+      deviceType: p.deviceType || 'Kompyuter',
+      browser: p.browser || 'Boshqa',
+      completedLevels: Number(p.completedLevels || 0),
+      totalStars: Number(p.totalStars || 0),
+      coins: Number(p.coins || 0),
+      pravaPassed: Boolean(p.pravaPassed),
+      bestExamScore: Number(p.bestExamScore || 0),
+      lastActiveAt: new Date(p.lastActiveAt || now).toISOString(),
+      isOnline: now - (p.lastActiveAt || 0) <= ACTIVE_WINDOW_MS,
+    }));
+
+  const onlinePlayersCount = players.filter((p) => p.isOnline).length;
+
   return {
     generatedAt: new Date().toISOString(),
     storageMode: process.env.VERCEL === '1' ? 'serverless-tmp' : 'local-json',
     kpis: {
       totalVisits: s.totalVisits,
       uniqueVisitors: s.uniqueVisitorIds.length,
+      totalPlayers: players.length,
       todayVisits,
-      liveActiveUsers,
+      liveActiveUsers: Math.max(liveActiveUsers, onlinePlayersCount),
       avgExamScorePct,
       pravaPassRatePct,
       overallLevelCompletionPct,
     },
+    players,
     trend,
     devices: s.devices,
     browsers: Object.entries(s.browsers)

@@ -38,6 +38,18 @@ import {
 import { AudioManager } from './AudioManager';
 import { AnalyticsClient } from './AnalyticsClient';
 import {
+  PlayerProfile,
+  loadPlayerProfile,
+  savePlayerProfile,
+} from '../lib/playerProfile';
+import {
+  PlayerProgressSummary,
+  sendPresenceHeartbeatToFirestore,
+  syncExamResultToFirestore,
+  syncLevelCompleteToFirestore,
+  syncPlayerProfileToFirestore,
+} from '../lib/firestoreSync';
+import {
   SafeRendererResult,
   applyRendererQuality,
   disposeObjectTree,
@@ -94,6 +106,7 @@ export class YhqMasterGame {
   private activeAutodromeArg: AutodromeExerciseId | 'all' = 'all';
   private avatarMode: ActiveAvatarMode = 'car';
   private quizModPromise: Promise<typeof import('../data/quizzes')> | null = null;
+  private playerProfile: PlayerProfile | null = null;
 
   private lastFrameMs = 0;
   private rafId: number | null = null;
@@ -332,6 +345,9 @@ export class YhqMasterGame {
           this.setScreen('title');
         }
       },
+      onSavePlayerName: (firstName, lastName) => {
+        this.handleSavePlayerProfile(firstName, lastName);
+      },
       onSelectColor: (colorId) => {
         this.audio.unlock();
         this.audio.playUiClick();
@@ -559,6 +575,56 @@ export class YhqMasterGame {
     return group;
   }
 
+  private buildProgressSummary(): PlayerProgressSummary {
+    const starEntries = Object.values(this.save.starsByLevel);
+    const completedLevels = starEntries.filter((s) => s > 0).length;
+    const totalStars = starEntries.reduce((acc, s) => acc + s, 0);
+    return {
+      completedLevels,
+      totalStars,
+      coins: this.save.coins,
+      pravaPassed: Boolean(
+        (this.save.theoryExamPassed && this.save.autodromePassed) ||
+          this.save.theoryExamPassed ||
+          (this.save.starsByLevel[LEVELS.length] ?? 0) > 0
+      ),
+      bestExamScore: this.save.bestExamScore ?? 0,
+      lastLevelPlayed: this.currentLevel.id,
+    };
+  }
+
+  private syncLocalPlayerSnapshot(): void {
+    if (!this.playerProfile) return;
+    const p = this.buildProgressSummary();
+    AnalyticsClient.trackPlayerProfile({
+      playerId: this.playerProfile.playerId,
+      firstName: this.playerProfile.firstName,
+      lastName: this.playerProfile.lastName,
+      fullName: this.playerProfile.fullName,
+      completedLevels: p.completedLevels,
+      totalStars: p.totalStars,
+      coins: p.coins,
+      pravaPassed: p.pravaPassed,
+      bestExamScore: p.bestExamScore,
+    });
+  }
+
+  private handleSavePlayerProfile(firstName: string, lastName: string): void {
+    const isFirstTime = !this.playerProfile;
+    const saved = savePlayerProfile(firstName, lastName, this.playerProfile);
+    if (!saved) return;
+    this.playerProfile = saved;
+    this.save.driverTitleUz = saved.fullName;
+    persistSaveData(this.save);
+    this.hud.setPlayerGreeting(saved.fullName);
+    this.hud.closeOnboardingModal();
+    this.audio.playSuccess();
+    this.hud.showPositiveToast(`Xush kelibsiz, ${saved.fullName}!`);
+    if (this.screen === 'license') this.hud.renderLicense(this.save);
+    this.syncLocalPlayerSnapshot();
+    void syncPlayerProfileToFirestore(saved, this.buildProgressSummary(), isFirstTime);
+  }
+
   private getQuizModule(): Promise<typeof import('../data/quizzes')> {
     if (!this.quizModPromise) {
       this.quizModPromise = import('../data/quizzes');
@@ -609,6 +675,23 @@ export class YhqMasterGame {
       this.loadLevelWorld(this.currentLevel);
       this.setScreen(this.screen);
       AnalyticsClient.init();
+      AnalyticsClient.setHeartbeatHook(() => {
+        if (this.playerProfile) {
+          void sendPresenceHeartbeatToFirestore(this.playerProfile.playerId);
+          this.syncLocalPlayerSnapshot();
+        }
+      });
+
+      this.playerProfile = loadPlayerProfile();
+      if (this.playerProfile) {
+        this.save.driverTitleUz = this.playerProfile.fullName;
+        this.hud.setPlayerGreeting(this.playerProfile.fullName);
+        this.syncLocalPlayerSnapshot();
+        void syncPlayerProfileToFirestore(this.playerProfile, this.buildProgressSummary(), true);
+      } else {
+        this.hud.openOnboardingModal(null, false);
+      }
+
       if (!this.contextLost && !this.disposed) {
         this.startAnimationLoop();
       }
@@ -1809,6 +1892,7 @@ export class YhqMasterGame {
 
     if (this.isQuickExam) {
       AnalyticsClient.trackPravaExamFinish(passed, this.score, this.pravaExamTitleUz);
+      this.save.bestExamScore = Math.max(this.save.bestExamScore ?? 0, Math.round(this.score));
       if (passed) {
         this.audio.playSuccess();
         this.save.coins += earnedCoins;
@@ -1824,6 +1908,17 @@ export class YhqMasterGame {
       }
       this.checkAchievements();
       persistSaveData(this.save);
+      this.syncLocalPlayerSnapshot();
+      if (this.playerProfile) {
+        void syncExamResultToFirestore(this.playerProfile, this.buildProgressSummary(), {
+          examMode: this.pravaExamTitleUz,
+          scorePct: Math.round(this.score),
+          passed,
+          correctCount: this.theoryCorrect,
+          totalCount: this.theoryQueue.length,
+          missedQuestions: this.theoryMissedLog.map((m) => ({ id: m.id, questionUz: m.messageUz })),
+        });
+      }
       const passNeed =
         this.pravaExamMode === 'official' || this.pravaExamMode === 'ticket'
           ? Math.min(18, this.theoryQueue.length)
@@ -1868,6 +1963,17 @@ export class YhqMasterGame {
       }
       this.checkAchievements();
       persistSaveData(this.save);
+      this.syncLocalPlayerSnapshot();
+      if (this.playerProfile) {
+        void syncExamResultToFirestore(this.playerProfile, this.buildProgressSummary(), {
+          examMode: snap.isFullExam ? '3D Avtodrom (5/5)' : `Avtodrom: ${snap.activeExercise.shortUz}`,
+          scorePct: Math.round(snap.score),
+          passed,
+          correctCount: snap.completedIds.length,
+          totalCount: snap.isFullExam ? 5 : 1,
+          missedQuestions: [],
+        });
+      }
       this.hud.updateAutodromeHud(null);
       this.hud.showSummary({
         passed,
@@ -1918,6 +2024,16 @@ export class YhqMasterGame {
     }
     this.checkAchievements();
     persistSaveData(this.save);
+    this.syncLocalPlayerSnapshot();
+    if (this.playerProfile) {
+      void syncLevelCompleteToFirestore(this.playerProfile, this.buildProgressSummary(), {
+        levelId: this.currentLevel.id,
+        levelTitle: this.currentLevel.titleUz,
+        stars,
+        mistakesCount: this.violations.length,
+        passed,
+      });
+    }
 
     this.hud.showSummary({
       passed,
